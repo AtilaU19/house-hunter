@@ -45,9 +45,16 @@ open_data:
     datastore_resources: {all: cb96a73e-e18b-4371-95c5-2cf20e359e6c}
 
 # Listing sites planned for this region. A site works only once its collector
-# exists (see the roadmap in the README). Sites that refuse automated access are
-# not listed: House Hunter does not work around blocks.
-sources: [guarida, auxiliadora, chavesnamao, quintoandar, leindecker, lopes]
+# exists (see the roadmap in the README). Sites whose robots.txt or terms of use
+# refuse automated access are not listed: House Hunter does not work around
+# blocks. Chaves na Mão was removed for that reason: its terms of use forbid
+# automated data collection, even for personal use (checked on 2026-12-24).
+sources: [guarida, auxiliadora, quintoandar, leindecker, lopes]
+
+# How each site writes this region in its search URLs.
+source_settings:
+  guarida: {location: porto-alegre-rs}
+  auxiliadora: {location: rs+porto-alegre}
 
 attribution:
   - "Map data © OpenStreetMap contributors, ODbL"

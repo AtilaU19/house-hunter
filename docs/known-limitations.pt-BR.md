@@ -35,6 +35,14 @@ compartilhem um único estado.
 serve à região de exemplo, mas não a outras.
 *Correção:* ler o idioma do arquivo da região.
 
+**L15. O cache de páginas guarda o HTML bruto no disco.** As páginas de
+resultados de busca nunca vão para o cache, mas as páginas de anúncio (lidas a
+partir da etapa 3) vão, e elas podem trazer nome e contato da imobiliária e do
+corretor. O cache fica em `data_dir`, que o git ignora, e os arquivos vencidos
+não são apagados.
+*Correção:* não guardar também as páginas de anúncio, ou apagar no início de
+cada rodada os arquivos do cache mais velhos que `cache_hours`.
+
 ## Estado local (`src/househunter/state.py`)
 
 **L6. Dois processos gravando ao mesmo tempo.** O SQLite espera até 5 segundos
@@ -84,4 +92,6 @@ o 3.10.
 
 **L14. Sites listados na região de exemplo e ainda não conferidos.** Se
 QuintoAndar, Leindecker e Lopes permitem acesso automatizado é conferido
-(robots.txt e termos de uso) antes de os coletores deles serem escritos.
+(robots.txt e termos de uso) antes de os coletores deles serem escritos. O
+Chaves na Mão foi conferido e retirado: os termos de uso dele proíbem coleta
+automatizada.

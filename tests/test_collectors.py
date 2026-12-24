@@ -1,0 +1,656 @@
+"""Collectors against fake sites.
+
+The fake sites reproduce only the *structure* of each real site's search pages
+(where the data sits and how it is written). Every value is invented: no real
+address, listing code, agency or person appears here.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+
+from househunter.collect import run_collection
+from househunter.collectors import COLLECTORS, Search
+from househunter.collectors import auxiliadora as aux
+from househunter.collectors import guarida as gu
+from househunter.collectors.base import coordinates, count, money, number, property_type
+from househunter.config import load_config
+from househunter.http import PoliteClient, RawResponse
+from househunter.state import StateStore
+
+ROOT = Path(__file__).resolve().parents[1]
+ROBOTS = b"User-agent: *\nAllow: /\n"
+
+
+# -- a fake web that answers by URL ---------------------------------------------
+
+
+class FakeSite:
+    def __init__(self, pages):
+        self.pages = pages  # callable(url) -> RawResponse
+        self.calls: list[str] = []
+        self.t = 0.0
+
+    def transport(self, url, headers, timeout, max_bytes):
+        self.calls.append(url)
+        self.t += 0.01
+        if url.endswith("/robots.txt"):
+            return RawResponse(200, url, {}, ROBOTS)
+        return self.pages(url)
+
+    def client(self, **kw) -> PoliteClient:
+        options = dict(
+            delay_seconds=2,
+            max_requests_per_host=500,
+            transport=self.transport,
+            clock=lambda: self.t,
+            sleep=self._sleep,
+            now=lambda: datetime(2026, 12, 1, tzinfo=timezone.utc),
+        )
+        options.update(kw)
+        return PoliteClient(**options)
+
+    def _sleep(self, seconds):
+        self.t += seconds
+
+
+def html_page(body: str) -> RawResponse:
+    return RawResponse(200, "", {"content-type": "text/html; charset=utf-8"}, body.encode())
+
+
+def rent_search(**kw) -> Search:
+    options = dict(
+        mode="rent",
+        max_price=2500,
+        min_bedrooms=2,
+        property_types=("apartment",),
+        settings={"location": "cidade-exemplo"},
+    )
+    options.update(kw)
+    return Search(**options)
+
+
+# -- Guarida: __NEXT_DATA__, 15 per page, no page parameter ----------------------
+
+
+def guarida_item(i: int, rent: int, **over) -> dict:
+    item = {
+        "negocio": "alugar",
+        "tipo": {"slug": "apartamento", "nome": "Apartamento"},
+        "codigo": str(9000 + i),
+        "titulo": f"Apartamento exemplo {i}",
+        "endereco": "Bairro Exemplo, Cidade Exemplo - RS",
+        "logradouro": f"Rua Exemplo, {100 + i} ",
+        "latitude": "-30.0100000",
+        "longitude": "-51.2000000",
+        "valores": {
+            "valor": f"R$ {rent:,}".replace(",", "."),
+            "condominio": "R$ 300",
+            "iptu": "",
+            "seguroFogo": "R$ 375",
+            "servico": "R$ 39",
+            "total": "R$ 9.999",
+        },
+        "fotos": [{"url": "https://img.example.org/1.jpg"}],
+        "propriedades": [
+            {"slug": "dormitorios", "valor": "2"},
+            {"slug": "banheiro", "valor": "1"},
+            {"slug": "area", "valor": "61"},
+        ],
+        "caracteristicas": {"imovel": ["sacada"], "condominio": []},
+        "url": f"/imovel/alugar/bairro-exemplo-cidade-exemplo-rs/apartamento/{9000 + i}",
+    }
+    item.update(over)
+    return item
+
+
+def guarida_html(items, total) -> str:
+    data = {
+        "props": {
+            "pageProps": {
+                "search": {
+                    "imoveis": items,
+                    "paginacao": {"pagina": 1, "porPagina": 15, "total": total},
+                }
+            }
+        }
+    }
+    return (
+        '<html><body><script id="__NEXT_DATA__" type="application/json">'
+        + json.dumps(data)
+        + "</script></body></html>"
+    )
+
+
+def guarida_site(rents: list[int]) -> FakeSite:
+    inventory = [guarida_item(i, r) for i, r in enumerate(rents)]
+
+    def pages(url):
+        q = {k: v[0] for k, v in parse_qs(urlsplit(url).query).items()}
+        low, high = int(q.get("valorMinimo", 0)), int(q.get("valorMaximo", 10**9))
+        found = [it for it, r in zip(inventory, rents, strict=True) if low <= r <= high]
+        return html_page(guarida_html(found[:15], len(found)))
+
+    return FakeSite(pages)
+
+
+def test_guarida_small_search_reads_everything_in_one_request():
+    site = guarida_site([1200, 1500, 2100])
+    result = gu.GuaridaCollector().collect(site.client(), rent_search())
+    assert result.complete and result.reported_total == 3
+    assert len(result.listings) == 3
+    assert [c for c in site.calls if "robots" not in c] == [
+        "https://guarida.com.br/busca/alugar/residencial/cidade-exemplo/apartamento"
+        "?valorMaximo=2500&quartos=2"
+    ]
+
+
+def test_guarida_splits_price_ranges_until_each_fits_one_page():
+    rents = [800 + 37 * i for i in range(46)]  # 46 listings, 15 per page
+    site = guarida_site(rents)
+    result = gu.GuaridaCollector().collect(site.client(), rent_search(max_price=2600))
+    assert result.complete, result.note
+    assert len(result.listings) == 46
+    assert len(site.calls) < 20
+
+
+def test_guarida_same_price_beyond_one_page_is_partial():
+    site = guarida_site([1500] * 20)
+    result = gu.GuaridaCollector().collect(site.client(), rent_search())
+    assert not result.complete
+    assert "more than one page" in result.note
+    assert len(result.listings) == 15  # what was read is kept
+
+
+def test_guarida_halves_that_do_not_add_up_are_partial():
+    # A rent with cents falls between two whole-real ranges.
+    rents = [800 + 37 * i for i in range(20)]
+
+    def pages(url):
+        q = {k: v[0] for k, v in parse_qs(urlsplit(url).query).items()}
+        low, high = int(q.get("valorMinimo", 0)), int(q.get("valorMaximo", 10**9))
+        found = [guarida_item(i, r) for i, r in enumerate(rents) if low <= r <= high]
+        total = len(found) + (1 if (low, high) == (0, 2500) else 0)
+        return html_page(guarida_html(found[:15], total))
+
+    result = gu.GuaridaCollector().collect(FakeSite(pages).client(), rent_search())
+    assert not result.complete and "add up to" in result.note
+
+
+def test_guarida_listing_fields_and_missing_values():
+    listing = gu.to_listing(guarida_item(1, 1500))
+    assert listing.key == "guarida:9001"
+    assert listing.url.startswith("https://guarida.com.br/imovel/alugar/")
+    assert (listing.rent, listing.condo_fee, listing.other_fees) == (1500, 300, 39)
+    assert listing.property_tax is None  # empty on the page: not informed, not 0
+    assert listing.parking_spaces is None  # no "vaga" property: not informed
+    assert (listing.street, listing.number) == ("Rua Exemplo", "101")
+    assert (listing.neighborhood, listing.city) == ("Bairro Exemplo", "Cidade Exemplo")
+    assert (listing.bedrooms, listing.bathrooms, listing.area_m2) == (2, 1, 61)
+    assert listing.property_type == "apartment"
+    assert listing.extra["total_reported"] == 9999
+    assert listing.extra["fire_insurance"] == 375
+
+
+def test_guarida_zero_coordinates_are_missing():
+    listing = gu.to_listing(guarida_item(1, 1500, latitude="0", longitude="0"))
+    assert listing.lat is None and listing.lon is None
+
+
+def test_guarida_no_results_and_broken_pages():
+    empty = '<script id="__NEXT_DATA__">{"props": {"pageProps": {"search": null}}}</script>'
+    assert gu.parse_search_page(empty) == (0, [])
+    with pytest.raises(gu.CollectorError):
+        gu.parse_search_page("<html>no data</html>")
+    site = FakeSite(lambda url: html_page("<html>changed layout</html>"))
+    result = gu.GuaridaCollector().collect(site.client(), rent_search())
+    assert not result.complete and "__NEXT_DATA__" in result.note
+
+
+def test_guarida_block_keeps_what_was_read():
+    rents = [800 + 37 * i for i in range(46)]
+    inner = guarida_site(rents)
+    seen = {"n": 0}
+
+    def pages(url):
+        seen["n"] += 1
+        if seen["n"] > 2:
+            return RawResponse(429, url, {}, b"")
+        return inner.pages(url)
+
+    result = gu.GuaridaCollector().collect(FakeSite(pages).client(), rent_search(max_price=2600))
+    assert not result.complete and "429" in result.note
+    assert result.listings  # the pages read before the block are kept
+
+
+def test_guarida_buy_is_not_supported_yet():
+    site = guarida_site([1500])
+    result = gu.GuaridaCollector().collect(site.client(), rent_search(mode="buy"))
+    assert not result.complete and "only rent" in result.note
+    assert site.calls == []
+
+
+# -- Auxiliadora: streamed page data + JSON-LD, 22 per page, page=N -------------------
+
+
+def aux_item(i: int, rent: int, **over) -> dict:
+    item = {
+        "codigo": str(5000 + i),
+        "link": f"https://www.auxiliadorapredial.com.br/imovel/aluguel/{5000 + i}/exemplo",
+        "titulo": None,
+        "categoria": {"nome": "Apartamento", "slug": "apartamento"},
+        "dormitorios": "2",
+        "banheiros": 1,
+        "vagas": "1",
+        "suites": "0",
+        "areaPrivativa": 55.5,
+        "valores": {
+            "valor": rent,
+            "valorCondominio": 400,
+            "valorIptu": 0,
+            "valorTotal": rent + 400,
+        },
+        "endereco": {
+            "cidade": {"nome": "Cidade Exemplo"},
+            "bairro": {"nome": "Bairro Exemplo"},
+            "tipoEndereco": "Rua",
+            "logradouro": "Exemplo",
+            "numero": str(10 + i),
+        },
+        "coordenadas": "-30.02,-51.21",
+        # Present on the real page; must never be read or stored.
+        "agencia": {"nome": "Agência Exemplo", "email": "agencia@example.org"},
+        "corretor": {"nome": "Pessoa Exemplo", "telefone": "00 0000-0000"},
+    }
+    item.update(over)
+    return item
+
+
+def aux_html(items, total, *, page_data=True, ld=True) -> str:
+    stream = (
+        '0:{"buildId":"x"}\n'
+        + '5:["$","$L6",null,{"initialData":'
+        + json.dumps(items)
+        + ',"initialParams":{"page":1,"quartos":2},"totalItems":'
+        + str(total)
+        + "}]\n"
+    )
+    middle = len(stream) // 2  # the stream arrives in several chunks
+    chunks = [stream[:middle], stream[middle:]] if page_data else ['0:{"buildId":"x"}\n']
+    scripts = "".join(f"<script>self.__next_f.push([1,{json.dumps(c)}])</script>" for c in chunks)
+    graph = [
+        {
+            "@type": "RealEstateListing",
+            "identifier": it["codigo"],
+            "url": it["link"],
+            "offers": [
+                {
+                    "price": (it["valores"] or {}).get("valor"),
+                    "itemOffered": {
+                        "address": {
+                            "streetAddress": "Exemplo",
+                            "addressLocality": "Cidade Exemplo",
+                        },
+                        "geo": {"latitude": "-30.02", "longitude": "-51.21"},
+                        "floorSize": {"value": 55.5},
+                        "numberOfBedrooms": 2,
+                        "numberOfBathroomsTotal": 1,
+                        "amenityFeature": [{"name": "Vagas de Garagem", "value": "1"}],
+                        "accommodationCategory": "Apartamento",
+                    },
+                }
+            ],
+        }
+        for it in items
+    ]
+    ld_block = (
+        '<script type="application/ld+json">' + json.dumps({"@graph": graph}) + "</script>"
+        if ld
+        else ""
+    )
+    return f"<html><head>{ld_block}</head><body>{scripts}</body></html>"
+
+
+def aux_site(n: int, **html_kw) -> FakeSite:
+    inventory = [aux_item(i, 1000 + i) for i in range(n)]
+
+    def pages(url):
+        q = {k: v[0] for k, v in parse_qs(urlsplit(url).query).items()}
+        page = int(q.get("page", 1))
+        chunk = inventory[(page - 1) * 22 : page * 22]
+        return html_page(aux_html(chunk, n, **html_kw))
+
+    return FakeSite(pages)
+
+
+def test_auxiliadora_reads_every_page():
+    site = aux_site(50)
+    result = aux.AuxiliadoraCollector().collect(site.client(), rent_search())
+    assert result.complete and result.reported_total == 50 and len(result.listings) == 50
+    pages = [c for c in site.calls if "robots" not in c]
+    assert len(pages) == 3
+    assert pages[0] == (
+        "https://www.auxiliadorapredial.com.br/alugar/residencial/cidade-exemplo"
+        "?tipoImovel=apartamento&quartos=2&valorMax=2500"
+    )
+    assert pages[1].endswith("&page=2")
+
+
+def test_auxiliadora_listing_fields_and_no_personal_data():
+    _, listings, problems = aux.parse_search_page(aux_html([aux_item(1, 1800)], 1))
+    assert problems == []
+    (listing,) = listings
+    assert listing.key == "auxiliadora:5001"
+    # IPTU written as 0: not trusted, kept as not informed and noted.
+    assert (listing.rent, listing.condo_fee, listing.property_tax) == (1800, 400, None)
+    assert listing.extra["zero_reported"] == ["property_tax"]
+    assert (listing.street, listing.number) == ("Rua Exemplo", "11")
+    assert (listing.lat, listing.lon) == (-30.02, -51.21)
+    assert listing.parking_spaces == 1 and listing.area_m2 == 55.5
+    dumped = json.dumps(listing.to_dict(), ensure_ascii=False)
+    for private in ("Agência Exemplo", "agencia@example.org", "Pessoa Exemplo", "0000-0000"):
+        assert private not in dumped
+
+
+def test_auxiliadora_falls_back_to_json_ld():
+    total, listings, _ = aux.parse_search_page(aux_html([aux_item(1, 1800)], 1, page_data=False))
+    assert total is None
+    (listing,) = listings
+    assert listing.rent == 1800 and listing.condo_fee is None  # not on the JSON-LD
+    assert listing.parking_spaces == 1
+
+
+def test_auxiliadora_without_a_reported_total_is_partial():
+    site = aux_site(10, page_data=False)
+    result = aux.AuxiliadoraCollector().collect(site.client(), rent_search())
+    assert len(result.listings) == 10
+    assert not result.complete and "did not say" in result.note
+
+
+def test_auxiliadora_fewer_than_reported_is_partial():
+    def pages(url):
+        return html_page(aux_html([aux_item(1, 1800)], 30))  # every page repeats one ad
+
+    result = aux.AuxiliadoraCollector().collect(FakeSite(pages).client(), rent_search())
+    assert not result.complete and "read 1 of 30" in result.note
+
+
+def test_auxiliadora_request_cap_keeps_what_was_read():
+    site = aux_site(100)
+    result = aux.AuxiliadoraCollector().collect(site.client(max_requests_per_host=3), rent_search())
+    assert not result.complete and "cap" in result.note
+    assert len(result.listings) == 44  # robots.txt + 2 pages
+
+
+# -- helpers --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "raw, expected",
+    [
+        ("R$ 1.500", 1500),
+        ("R$ 1.234,56", 1234.56),
+        ("R$ 290", 290),
+        ("R$ 0", 0),
+        ("1500.50", 1500.5),
+        ("R$ 12.5", 12.5),
+        ("1,234.56", None),  # ambiguous: not guessed
+        ("R$ 1.500 + R$ 300", None),
+        (["R$ 1.500"], None),
+        ({"x": 1}, None),
+        (2500, 2500),
+        ("", None),
+        ("Consulte", None),
+        (None, None),
+        (True, None),
+        (-5, None),
+    ],
+)
+def test_money(raw, expected):
+    assert money(raw) == expected
+
+
+def test_other_helpers():
+    assert number("62,48") == 62.48 and number("68") == 68 and number("") is None
+    assert number("1.250") == 1250 and number("62.48") == 62.48 and number({"x": 1}) is None
+    assert count("2") == 2 and count("2 dormitórios") == 2 and count("dois") is None
+    assert count(2.5) is None and count(True) is None and count("2,5") is None
+    assert count("2 a 3") is None
+    assert coordinates("-30.1", "-51.2") == (-30.1, -51.2)
+    assert coordinates("0", "0") == (None, None)
+    assert coordinates("0", "-51.2") == (None, None) and coordinates("-30.1", "0") == (None, None)
+    assert coordinates("abc", "1") == (None, None) and coordinates("-95", "0") == (None, None)
+    assert property_type("Apartamento") == "apartment" and property_type("galpão") == "galpão"
+
+
+# -- the collection step ---------------------------------------------------------------
+
+
+def test_run_collection_records_runs_and_skips_sites_without_collector(tmp_path):
+    cfg = load_config(ROOT / "config" / "example.yaml")
+    assert set(cfg.sources) <= set(COLLECTORS)
+    gu_site = guarida_site([1200, 1500])
+    au_site = aux_site(3)
+
+    def transport(url, headers, timeout, max_bytes):
+        site = gu_site if "guarida" in url else au_site
+        return site.transport(url, headers, timeout, max_bytes)
+
+    client = gu_site.client(transport=transport)
+    lines: list[str] = []
+    with StateStore(tmp_path / "state.sqlite") as store:
+        outcomes = run_collection(cfg, client=client, store=store, report=lines.append)
+        assert [o.source for o in outcomes] == ["guarida", "auxiliadora"]
+        assert all(o.summary and o.summary.complete for o in outcomes)
+        assert store.count("active") == 5
+    assert any("guarida: 2 listings (complete)" in line for line in lines)
+
+    with pytest.raises(ValueError, match="not in the configuration"):
+        run_collection(cfg, sources=["nowhere"], client=client, store=None)
+
+
+# -- regressions from the stage 2 review -------------------------------------------
+
+
+def test_guarida_understated_total_is_partial():
+    def pages(url):
+        return html_page(guarida_html([guarida_item(i, 1000 + i) for i in range(3)], 0))
+
+    result = gu.GuaridaCollector().collect(FakeSite(pages).client(), rent_search())
+    assert not result.complete and "reported" in result.note
+
+
+def test_guarida_total_without_results_does_not_split_forever():
+    site = FakeSite(lambda url: html_page(guarida_html([], 500)))
+    result = gu.GuaridaCollector().collect(site.client(), rent_search())
+    assert not result.complete and "none shown" in result.note
+    assert len([c for c in site.calls if "robots" not in c]) == 1
+
+
+def test_guarida_negative_total_is_a_layout_problem():
+    site = FakeSite(lambda url: html_page(guarida_html([guarida_item(1, 1000)], -1)))
+    result = gu.GuaridaCollector().collect(site.client(), rent_search())
+    assert not result.complete and "bad total" in result.note
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"propriedades": 5},
+        {"propriedades": [{"slug": ["x"], "valor": "2"}]},
+        {"caracteristicas": {"imovel": 3}},
+        {"valores": "R$ 1.500"},
+        {"codigo": None},
+        {"tipo": "apartamento"},
+    ],
+)
+def test_guarida_malformed_result_never_escapes(override):
+    def pages(url):
+        bad = guarida_item(1, 1000, **override)
+        return html_page(guarida_html([bad, guarida_item(2, 1200)], 2))
+
+    result = gu.GuaridaCollector().collect(FakeSite(pages).client(), rent_search())
+    assert any(listing.source_id == "9002" for listing in result.listings)
+
+
+def test_guarida_zero_fees_are_not_trusted():
+    item = guarida_item(1, 1500)
+    item["valores"]["condominio"] = "R$ 0"
+    listing = gu.to_listing(item)
+    assert listing.condo_fee is None and listing.extra["zero_reported"] == ["condo_fee"]
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"endereco": {"bairro": "Centro", "cidade": "Cidade"}},
+        {"valores": None},
+        {"areaPrivativa": {"x": 1}},
+        {"categoria": ["apartamento"]},
+        {"coordenadas": 5},
+    ],
+)
+def test_auxiliadora_malformed_result_never_escapes(override):
+    html = aux_html([aux_item(1, 1800, **override), aux_item(2, 1900)], 2)
+    _, listings, _ = aux.parse_search_page(html)
+    assert [x.source_id for x in listings][-1] == "5002"
+    if "areaPrivativa" in override:
+        assert listings[0].area_m2 is None  # an object is not a number
+
+
+def test_auxiliadora_bad_json_ld_graph_never_escapes():
+    html = '<script type="application/ld+json">{"@graph": 5}</script>'
+    assert aux.parse_search_page(html) == (None, [], [])
+
+
+def test_auxiliadora_total_of_another_widget_is_not_used():
+    html = aux_html([aux_item(i, 1000 + i) for i in range(5)], 50)
+    widget = '<script>self.__next_f.push([1,"9:{\\"totalItems\\":3}\\n"])</script>'
+    total, listings, _ = aux.parse_search_page(widget + html)
+    assert total == 50 and len(listings) == 5
+
+
+def test_auxiliadora_total_below_what_was_read_is_partial():
+    site = FakeSite(lambda url: html_page(aux_html([aux_item(i, 1000 + i) for i in range(5)], 0)))
+    result = aux.AuxiliadoraCollector().collect(site.client(), rent_search())
+    assert not result.complete and "inconsistent" in result.note
+
+
+def test_auxiliadora_page_data_with_spaces_is_read():
+    html = aux_html([aux_item(1, 1800)], 1).replace('\\"initialData\\":', '\\"initialData\\": ')
+    total, listings, problems = aux.parse_search_page(html)
+    assert (total, len(listings), problems) == (1, 1, [])
+
+
+def test_auxiliadora_repeated_page_stops_early():
+    site = FakeSite(lambda url: html_page(aux_html([aux_item(1, 1800)], 30)))
+    aux.AuxiliadoraCollector().collect(site.client(), rent_search())
+    assert len([c for c in site.calls if "robots" not in c]) == 2
+
+
+def test_auxiliadora_page_limit_is_named(monkeypatch):
+    monkeypatch.setattr(aux, "MAX_PAGES", 2)
+    site = aux_site(100, page_data=False)
+    result = aux.AuxiliadoraCollector().collect(site.client(), rent_search())
+    assert not result.complete and "limit of 2 pages" in result.note
+
+
+def test_auxiliadora_block_is_partial():
+    site = FakeSite(lambda url: RawResponse(429, url, {}, b""))
+    result = aux.AuxiliadoraCollector().collect(site.client(), rent_search())
+    assert not result.complete and "429" in result.note and result.listings == []
+
+
+def test_robots_disallow_is_partial_not_a_crash():
+    site = FakeSite(lambda url: html_page(""))
+    site.transport = lambda url, h, t, m: RawResponse(200, url, {}, b"User-agent: *\nDisallow: /\n")
+    result = gu.GuaridaCollector().collect(site.client(), rent_search())
+    assert not result.complete and "does not allow" in result.note
+
+
+def test_search_pages_are_never_cached(tmp_path):
+    site = aux_site(3)
+    client = site.client(cache_dir=tmp_path)
+    aux.AuxiliadoraCollector().collect(client, rent_search())
+    aux.AuxiliadoraCollector().collect(client, rent_search())
+    assert not list(tmp_path.rglob("*.body"))  # raw pages hold agents' contacts
+    assert len([c for c in site.calls if "robots" not in c]) == 2  # no stale reuse
+
+
+def test_location_is_escaped_in_urls():
+    search = rent_search(settings={"location": "cidade exemplo/x?y"})
+    assert "cidade%20exemplo%2Fx%3Fy" in gu.search_url(search, 0, 2500)
+    assert "cidade%20exemplo%2Fx%3Fy" in aux.search_url(search, 1)
+
+
+def _two_site_transport(gu_site, au_site):
+    def transport(url, headers, timeout, max_bytes):
+        site = gu_site if "guarida" in url else au_site
+        return site.transport(url, headers, timeout, max_bytes)
+
+    return transport
+
+
+def test_partial_run_marks_nothing_gone(tmp_path):
+    cfg = load_config(ROOT / "config" / "example.yaml")
+    gu_site, au_site = guarida_site([1200, 1500]), aux_site(3)
+    client = gu_site.client(transport=_two_site_transport(gu_site, au_site))
+    with StateStore(tmp_path / "state.sqlite") as store:
+        run_collection(cfg, client=client, store=store, report=lambda _: None)
+        blocked = FakeSite(lambda url: RawResponse(429, url, {}, b""))
+        client = blocked.client()
+        outcomes = run_collection(cfg, client=client, store=store, report=lambda _: None)
+        assert all(not o.summary.complete for o in outcomes)
+        assert store.count("active") == 5 and store.count("gone") == 0
+
+
+def test_failing_collector_does_not_stop_the_others(tmp_path, monkeypatch):
+    cfg = load_config(ROOT / "config" / "example.yaml")
+
+    def boom(self, client, search):
+        raise RuntimeError("unexpected")
+
+    monkeypatch.setattr(gu.GuaridaCollector, "collect", boom)
+    gu_site, au_site = guarida_site([1200]), aux_site(3)
+    client = gu_site.client(transport=_two_site_transport(gu_site, au_site))
+    with StateStore(tmp_path / "state.sqlite") as store:
+        outcomes = run_collection(cfg, client=client, store=store, report=lambda _: None)
+        first, second = outcomes
+        assert not first.summary.complete and "collector failed" in first.summary.note
+        assert second.summary.complete and store.count("active") == 3
+
+
+def test_repeated_sources_run_once(tmp_path):
+    cfg = load_config(ROOT / "config" / "example.yaml")
+    au_site = aux_site(2)
+    with StateStore(tmp_path / "state.sqlite") as store:
+        outcomes = run_collection(
+            cfg,
+            sources=["auxiliadora", "auxiliadora"],
+            client=au_site.client(),
+            store=store,
+            report=lambda _: None,
+        )
+    assert len(outcomes) == 1
+
+
+def test_cli_collect_without_any_collector_exits_1(tmp_path, capsys):
+    import shutil
+
+    import yaml
+
+    from househunter.cli import main
+
+    data = yaml.safe_load((ROOT / "config" / "example.yaml").read_text(encoding="utf-8"))
+    data["sources"] = ["quintoandar"]
+    data["data_dir"] = str(tmp_path / "data")
+    shutil.copytree(ROOT / "config" / "regions", tmp_path / "regions")
+    path = tmp_path / "search.yaml"
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    assert main(["-c", str(path), "collect"]) == 1
+    assert "no collector yet" in capsys.readouterr().out

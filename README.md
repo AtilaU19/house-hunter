@@ -9,9 +9,9 @@ check location, flood risk and access to the places that matter to you, score
 each property, and keep everything in a Google Sheet with an interactive map.
 
 > **Status: early development.** So far there are the configuration format and
-> its validation, the local state database and the polite HTTP client that
-> collectors will use. No site is collected yet: the pipeline steps are being
-> built one at a time (see [Roadmap](#roadmap)).
+> its validation, the local state database, the polite HTTP client and the first
+> two collectors (rent searches). The other pipeline steps are being built one at
+> a time (see [Roadmap](#roadmap)).
 
 ## Design principles
 
@@ -47,16 +47,34 @@ cp config/example.yaml config/local.yaml   # edit it with your own criteria
 
 `config/local.yaml` and the `data/` folder are ignored by git.
 
+`house-hunter collect` reads the search results of every site in `sources`
+(`--source guarida` for one site) and records them in the local state.
 `house-hunter status` shows how many listings are active or gone and the latest
 collection runs.
+
+## Collectors
+
+| Site | How it is read | Notes |
+|---|---|---|
+| Guarida | JSON data of the search page | 15 results per page and no page parameter: the price range is split until each part fits in one page |
+| Auxiliadora Predial | page data, with the schema.org JSON-LD as fallback | 22 results per page; agency and agent contacts on the page are never read |
+
+Both read rent searches only for now. A collector reads the search results
+(price, fees, area, rooms, address, coordinates); stage 3 will read each
+listing page. A run counts as complete only when it read as many listings as
+the site says it has; anything less (or more) is recorded as partial, with the
+reason. A fee or rent printed as 0 is kept as not informed, since sites print 0
+both for "none" and for "not filled in". Search pages are never cached.
+Chaves na Mão is not supported: its terms of use forbid automated collection.
 
 ## Configuration
 
 - `config/example.yaml`: a fully commented, fictitious search. Copy it to
   `config/local.yaml` and edit it.
 - `config/regions/<region>.yaml`: public data for a region (bounding box,
-  official neighborhood boundaries, flood layers, open data, supported sites).
-  Porto Alegre, Brazil, is included as the example region.
+  official neighborhood boundaries, flood layers, open data, supported sites and
+  how each site writes the region in its URLs, under `source_settings`). Porto
+  Alegre, Brazil, is included as the example region.
 
 Configuration keys are in English, like the code.
 
@@ -90,7 +108,7 @@ variable named in `output.credentials_env`.
 |---|---|
 | 0 | Project skeleton, configuration format and validation ✅ |
 | 1 | Data model, local state between runs, polite HTTP client ✅ |
-| 2 | First collectors (Guarida, Auxiliadora, Chaves na Mão) |
+| 2 | First collectors (Guarida, Auxiliadora), rent searches ✅ |
 | 3 | Reading each listing into structured fields |
 | 4 | Duplicate detection |
 | 5 | Geocoding, official neighborhood, flood layers, elevation |

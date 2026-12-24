@@ -101,6 +101,9 @@ class Region:
     open_data: dict[str, Any]
     sources: tuple[str, ...]
     attribution: tuple[str, ...]
+    # Per-site values for this region, such as how the site writes the city in
+    # its URLs. Site vocabulary, not search criteria.
+    source_settings: dict[str, dict[str, str]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -288,6 +291,19 @@ def load_region(path: Path, problems: list[str]) -> Region | None:
         problems.append(f"{where}: id '{region_id}' must match the file name '{path.stem}'")
     if not name:
         problems.append(f"{where}: 'name' is required")
+    sources = _names(data.get("sources"), f"{where}: sources", problems)
+    settings: dict[str, dict[str, str]] = {}
+    for site, values in _mapping(
+        data.get("source_settings"), f"{where}: source_settings", problems
+    ).items():
+        if site not in sources:
+            problems.append(f"{where}: source_settings.{site} is not in 'sources'")
+            continue
+        values = _mapping(values, f"{where}: source_settings.{site}", problems)
+        if not all(isinstance(v, str) and v.strip() for v in values.values()):
+            problems.append(f"{where}: source_settings.{site} values must be non-empty text")
+            continue
+        settings[str(site)] = {str(k): v.strip() for k, v in values.items()}
     return Region(
         id=region_id or path.stem,
         name=name or "",
@@ -297,8 +313,9 @@ def load_region(path: Path, problems: list[str]) -> Region | None:
         flood_layers=layers,
         flood_dataset=_mapping(data.get("flood_dataset"), f"{where}: flood_dataset", problems),
         open_data=_mapping(data.get("open_data"), f"{where}: open_data", problems),
-        sources=_names(data.get("sources"), f"{where}: sources", problems),
+        sources=sources,
         attribution=_names(data.get("attribution"), f"{where}: attribution", problems),
+        source_settings=settings,
     )
 
 

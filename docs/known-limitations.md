@@ -32,6 +32,13 @@ state.
 which suits the example region but not others.
 *Fix:* read the language from the region file.
 
+**L15. The page cache keeps raw pages on disk.** Search result pages are never
+cached, but listing pages (read from stage 3) will be, and they can carry the
+names and contacts of the agency and agent. The cache stays in `data_dir`, which
+git ignores, and expired files are not deleted.
+*Fix:* do not cache listing pages either, or delete cache files older than
+`cache_hours` at the start of every run.
+
 ## Local state (`src/househunter/state.py`)
 
 **L6. Two processes writing at the same time.** SQLite waits up to 5 seconds for
@@ -80,4 +87,5 @@ change what runs.
 
 **L14. Sites listed for the example region but not yet checked.** Whether
 QuintoAndar, Leindecker and Lopes allow automated access is checked
-(robots.txt and terms of use) before their collectors are written.
+(robots.txt and terms of use) before their collectors are written. Chaves na
+Mão was checked and removed: its terms of use forbid automated collection.

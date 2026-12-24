@@ -66,7 +66,7 @@ scoring:
 dedup:
   max_per_building: 2
 
-sources: [guarida, auxiliadora, chavesnamao]
+sources: [guarida, auxiliadora]   # sites with a collector; see the region file
 
 http:
   delay_seconds: 5            # pause between requests to the same site (minimum 2)

@@ -210,11 +210,16 @@ class PoliteClient:
 
     # -- public API ---------------------------------------------------------
 
-    def get(self, url: str, *, max_age: timedelta | None = None) -> Response:
+    def get(self, url: str, *, max_age: timedelta | None = None, cache: bool = True) -> Response:
         """Fetch a URL politely. Raises Blocked, Disallowed, BudgetExhausted or
-        FetchError; any other HTTP status (404, 410, 500...) is returned."""
+        FetchError; any other HTTP status (404, 410, 500...) is returned.
+
+        ``cache=False`` neither reads nor writes the cache: for pages whose
+        content changes between runs (search results) or that should not be
+        kept on disk."""
         with self._lock:
-            return self._get(url, self.cache_max_age if max_age is None else max_age)
+            age = self.cache_max_age if max_age is None else max_age
+            return self._get(url, age if cache else timedelta(0), store=cache)
 
     def mark_blocked(self, url_or_host: str, reason: str) -> None:
         """Let a collector report a block it detected itself (e.g. a login wall)."""
@@ -254,7 +259,7 @@ class PoliteClient:
         origin = f"{parts.scheme}://{shown}" + (f":{port}" if port else "")
         return origin, host
 
-    def _get(self, url: str, max_age: timedelta) -> Response:
+    def _get(self, url: str, max_age: timedelta, *, store: bool = True) -> Response:
         cached = self._cache_read(url, max_age)
         if cached is not None:
             return cached
@@ -276,7 +281,7 @@ class PoliteClient:
             body=raw.body,
             fetched_at=self.now().astimezone(timezone.utc).isoformat(timespec="seconds"),
         )
-        if response.status == 200 and self.cache_max_age > timedelta(0):
+        if store and response.status == 200 and self.cache_max_age > timedelta(0):
             try:
                 self._cache_write(url, response)
             except OSError as exc:

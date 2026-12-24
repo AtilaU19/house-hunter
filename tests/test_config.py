@@ -168,8 +168,8 @@ def test_cli_reports_invalid_config(tmp_path, capsys):
 
 
 def test_cli_planned_step_is_explicit(capsys):
-    assert main(["--config", str(EXAMPLE), "collect"]) == 2
-    assert "planned for stage 2" in capsys.readouterr().err
+    assert main(["--config", str(EXAMPLE), "read"]) == 2
+    assert "planned for stage 3" in capsys.readouterr().err
 
 
 # --- regressions found by the first review -------------------------------
@@ -344,3 +344,13 @@ def test_contact_and_cache_hours_limits(tmp_path):
     text = problems(d, tmp_path)
     assert "http.contact must be a single line" in text
     assert "http.cache_hours must be at most" in text
+
+
+def test_region_source_settings(tmp_path):
+    cfg = load_config(EXAMPLE)
+    assert cfg.region.source_settings["guarida"] == {"location": "porto-alegre-rs"}
+    text = region_problems(
+        tmp_path, lambda d: d["source_settings"].update(nowhere={"location": "x"}, guarida=[])
+    )
+    assert "source_settings.nowhere is not in 'sources'" in text
+    assert "source_settings.guarida" in text

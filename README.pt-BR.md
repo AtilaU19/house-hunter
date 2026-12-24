@@ -10,8 +10,8 @@ importam para você, dá uma nota a cada imóvel e mantém tudo numa planilha do
 Google com mapa interativo.
 
 > **Situação: início do desenvolvimento.** Por enquanto existem o formato da
-> configuração e a validação dele, o banco local de estado e o cliente HTTP
-> educado que os coletores vão usar. Nenhum site é coletado ainda: as etapas
+> configuração e a validação dele, o banco local de estado, o cliente HTTP
+> educado e os dois primeiros coletores (buscas de aluguel). As demais etapas
 > estão sendo construídas uma a uma (veja o [Roteiro](#roteiro)).
 
 ## Princípios de desenho
@@ -49,16 +49,35 @@ cp config/example.yaml config/local.yaml   # edite com os seus critérios
 
 `config/local.yaml` e a pasta `data/` são ignorados pelo git.
 
+`house-hunter collect` lê os resultados de busca de cada site em `sources`
+(`--source guarida` para um só) e os grava no estado local.
 `house-hunter status` mostra quantos imóveis estão ativos ou saíram do ar e as
 últimas rodadas de coleta.
+
+## Coletores
+
+| Site | Como é lido | Observações |
+|---|---|---|
+| Guarida | dados JSON da página de busca | 15 resultados por página e sem parâmetro de página: a faixa de preço é dividida até cada parte caber numa página |
+| Auxiliadora Predial | dados da página, com o JSON-LD do schema.org como alternativa | 22 resultados por página; os contatos de agência e corretor da página nunca são lidos |
+
+Por enquanto os dois leem só buscas de aluguel. Um coletor lê os resultados de
+busca (preço, taxas, área, cômodos, endereço, coordenadas); a etapa 3 vai ler a
+página de cada anúncio. Uma rodada só conta como completa quando leu tantos
+anúncios quanto o site diz ter; menos (ou mais) que isso é gravado como
+parcial, com o motivo. Uma taxa ou aluguel impresso como 0 fica como não
+informado, porque os sites imprimem 0 tanto para "não tem" quanto para "não
+preenchido". As páginas de busca nunca vão para o cache. O Chaves na Mão não é suportado: os termos de uso dele proíbem coleta
+automatizada.
 
 ## Configuração
 
 - `config/example.yaml`: uma busca fictícia, toda comentada. Copie para
   `config/local.yaml` e edite.
 - `config/regions/<região>.yaml`: dados públicos de uma região (limites,
-  bairros oficiais, camadas de enchente, dados abertos, sites suportados).
-  Porto Alegre vem como região de exemplo.
+  bairros oficiais, camadas de enchente, dados abertos, sites suportados e
+  como cada site escreve a região nas URLs, em `source_settings`). Porto Alegre
+  vem como região de exemplo.
 
 As chaves da configuração estão em inglês, como o código.
 
@@ -93,7 +112,7 @@ ambiente indicada em `output.credentials_env`.
 |---|---|
 | 0 | Esqueleto, formato e validação da configuração ✅ |
 | 1 | Modelo de dados, estado local entre rodadas, cliente HTTP educado ✅ |
-| 2 | Primeiros coletores (Guarida, Auxiliadora, Chaves na Mão) |
+| 2 | Primeiros coletores (Guarida, Auxiliadora), buscas de aluguel ✅ |
 | 3 | Leitura de cada anúncio em campos estruturados |
 | 4 | Remoção de repetidos |
 | 5 | Localização, bairro oficial, camadas de enchente, altitude |

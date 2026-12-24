@@ -1,0 +1,213 @@
+"""What every collector shares: the search it receives, the result it returns
+and the parsing helpers for values written by Brazilian listing sites.
+
+A collector reads search result pages only (stage 3 reads each listing). It
+keeps what the page states and leaves everything else empty: a value missing
+from the page is None, never 0 or a guess.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from dataclasses import dataclass, field
+from typing import Any, Protocol
+
+from househunter.config import Config
+from househunter.http import PoliteClient
+from househunter.models import Listing
+
+
+class CollectorError(Exception):
+    """The site answered, but not in the shape the collector understands."""
+
+
+@dataclass(frozen=True)
+class Search:
+    """The part of the configuration a collector needs."""
+
+    mode: str  # "rent" or "buy"
+    max_price: float | None  # monthly total (rent) or sale price (buy)
+    min_bedrooms: int
+    property_types: tuple[str, ...]
+    settings: dict[str, str]  # region values for this site (source_settings)
+
+    @classmethod
+    def from_config(cls, cfg: Config, source: str) -> Search:
+        f = cfg.filters
+        if cfg.mode == "rent":
+            # Sites filter by rent, which is never above the monthly total, so
+            # filtering by the total budget keeps every candidate.
+            top = f.max_monthly_total
+        else:
+            prices = [p for p in (f.max_price, f.max_price_with_parking) if p is not None]
+            top = max(prices) if prices else None
+        return cls(
+            mode=cfg.mode,
+            max_price=top,
+            min_bedrooms=f.min_bedrooms,
+            property_types=f.property_types,
+            settings=dict(cfg.region.source_settings.get(source, {})),
+        )
+
+    def setting(self, key: str) -> str:
+        value = self.settings.get(key)
+        if not value:
+            raise CollectorError(f"the region file has no source_settings value '{key}'")
+        return value
+
+
+@dataclass
+class CollectResult:
+    listings: list[Listing] = field(default_factory=list)
+    complete: bool = False
+    note: str = ""
+    reported_total: int | None = None  # what the site says it has, when it says
+    _keys: set[str] = field(default_factory=set, repr=False)
+
+    def add(self, listing: Listing) -> None:
+        """Keep the first sighting of each listing in this run."""
+        if listing.key not in self._keys:
+            self._keys.add(listing.key)
+            self.listings.append(listing)
+
+
+class Collector(Protocol):
+    name: str
+
+    def collect(self, client: PoliteClient, search: Search) -> CollectResult:
+        """Read every search result page; never raise for a block or a cap:
+        return what was read with complete=False and the reason in note."""
+        ...
+
+
+# -- parsing helpers ------------------------------------------------------------
+# Brazilian sites write 1.234,56. A number that could be read two ways is not
+# guessed: the helper returns None and the value stays "not informed".
+
+_BR_THOUSANDS = re.compile(r"\d{1,3}(?:\.\d{3})+(?:,\d+)?")  # 1.500 / 1.234,56
+_BR_DECIMAL = re.compile(r"\d+(?:,\d+)?")  # 1500 / 62,48
+_DOT_DECIMAL = re.compile(r"\d+\.\d{1,2}")  # 62.48 (a dot followed by 1-2 digits)
+_NUMBER_TOKEN = re.compile(r"\d[\d.,]*")
+
+
+def _parse_amount(token: str) -> float | None:
+    token = token.rstrip(".,")
+    if _BR_THOUSANDS.fullmatch(token):
+        return float(token.replace(".", "").replace(",", "."))
+    if _BR_DECIMAL.fullmatch(token):
+        return float(token.replace(",", "."))
+    if _DOT_DECIMAL.fullmatch(token):
+        return float(token)
+    return None  # e.g. "1.2.3", "1,234.56": ambiguous, not guessed
+
+
+def _amount(value: Any) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value) if math.isfinite(value) and value >= 0 else None
+    if not isinstance(value, str):
+        return None  # a list or an object where a number belongs: a changed layout
+    tokens = _NUMBER_TOKEN.findall(value)
+    if len(tokens) != 1:
+        return None  # no number, or several ("2 a 3"): not guessed
+    return _parse_amount(tokens[0])
+
+
+def money(value: Any) -> float | None:
+    """'R$ 1.500' -> 1500.0, 'R$ 1.234,56' -> 1234.56, 1500 -> 1500.0.
+    Empty, missing, ambiguous or text without a number ('Consulte') -> None."""
+    return _amount(value)
+
+
+def number(value: Any) -> float | None:
+    """A quantity such as an area: '68', '62,48', '1.250' (Brazilian), 62.48."""
+    return _amount(value)
+
+
+def count(value: Any) -> int | None:
+    """A whole count such as bedrooms: '2', 2, '2 dormitórios' -> 2; '2,5' -> None."""
+    amount = _amount(value)
+    return int(amount) if amount is not None and amount.is_integer() else None
+
+
+def stated_fee(value: Any, field: str, zeros: list[str]) -> float | None:
+    """A price or fee. Zero is not trusted: sites print 0 both for "none" and
+    for "not filled in", so it is kept as not informed and noted in ``zeros``."""
+    amount = money(value)
+    if amount == 0:
+        zeros.append(field)
+        return None
+    return amount
+
+
+def coordinates(lat: Any, lon: Any) -> tuple[float | None, float | None]:
+    """Both coordinates or neither. Zero, empty or out-of-range -> (None, None)."""
+    try:
+        la, lo = float(str(lat).replace(",", ".")), float(str(lon).replace(",", "."))
+    except (TypeError, ValueError):
+        return None, None
+    if not (math.isfinite(la) and math.isfinite(lo)) or la == 0 or lo == 0:
+        return None, None
+    if not (-90 <= la <= 90 and -180 <= lo <= 180):
+        return None, None
+    return la, lo
+
+
+def mapping(value: Any) -> dict[str, Any]:
+    """The value when it is a mapping, else an empty one (a changed layout)."""
+    return value if isinstance(value, dict) else {}
+
+
+def items(value: Any) -> list[Any]:
+    """The value when it is a list, else an empty one (a changed layout)."""
+    return value if isinstance(value, list) else []
+
+
+# Errors a single malformed result can raise; it is skipped and noted.
+RESULT_ERRORS = (CollectorError, ValueError, TypeError, AttributeError, KeyError)
+
+
+def completeness(read: int, total: int | None) -> tuple[bool, str]:
+    """A run is complete only when it read exactly what the site reports."""
+    if total is None:
+        return False, f"read {read} listings; the site did not say how many it has"
+    if read < total:
+        return False, f"read {read} of {total} listings"
+    if read > total:
+        return False, f"read {read} listings but the site reports {total}: inconsistent"
+    return True, ""
+
+
+def text(value: Any) -> str | None:
+    if value is None or isinstance(value, (dict, list, bool)):
+        return None
+    cleaned = re.sub(r"\s+", " ", str(value)).strip()
+    return cleaned or None
+
+
+# Site words for property types, mapped to the configuration's vocabulary.
+PROPERTY_TYPES = {
+    "apartamento": "apartment",
+    "apartamentos": "apartment",
+    "cobertura": "penthouse",
+    "duplex": "apartment",
+    "triplex": "apartment",
+    "kitnet": "studio",
+    "kitnet-jk": "studio",
+    "jk": "studio",
+    "studio": "studio",
+    "loft": "studio",
+    "casa": "house",
+    "sobrado": "house",
+    "casa-em-condominio": "house",
+}
+
+
+def property_type(site_word: Any) -> str | None:
+    word = text(site_word)
+    if word is None:
+        return None
+    key = word.lower().replace(" ", "-")
+    return PROPERTY_TYPES.get(key, key)
