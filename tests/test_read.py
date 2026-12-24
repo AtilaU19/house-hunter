@@ -71,6 +71,7 @@ def test_schema_1_database_is_upgraded_in_place(tmp_path):
         seed(store, ad())
     db = sqlite3.connect(path)
     db.execute("DROP TABLE details")
+    db.execute("DROP TABLE groups")
     db.execute("UPDATE meta SET value = '1' WHERE key = 'schema_version'")
     db.commit()
     db.close()
@@ -87,7 +88,7 @@ def test_schema_1_database_is_upgraded_in_place(tmp_path):
     db = sqlite3.connect(path)
     version = db.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0]
     db.close()
-    assert version == str(SCHEMA_VERSION) == "2"
+    assert version == str(SCHEMA_VERSION) == "3"
 
 
 def test_details_round_trip_and_removed_marks_gone(tmp_path):
@@ -167,17 +168,38 @@ def test_outside_filters(change, reason):
     assert outside_filters(replace(ad(), **change), cfg()) == reason
 
 
-def test_current_prefers_page_values_but_keeps_search_values():
-    listing = ad(rent=1500, condo_fee=300, area_m2=60)
-    page = ad(rent=1400, condo_fee=None, area_m2=None, parking_spaces=1)
-    merged = current(listing, {"page_listing": page})
+def test_current_fills_gaps_from_the_page_but_search_values_win():
+    listing = ad(rent=1500, condo_fee=None, area_m2=60)
+    page = ad(rent=1400, condo_fee=300, area_m2=None, parking_spaces=1)
+    merged = current(listing, {"page_listing": page, "removed": False})
+    # The search price is newer (read on every collection): it wins.
     assert (merged.rent, merged.condo_fee, merged.area_m2, merged.parking_spaces) == (
-        1400,
+        1500,
         300,
         60,
         1,
     )
     assert current(listing, None) == listing
+    assert current(listing, {"page_listing": page, "removed": True}) == listing
+
+
+def test_reappeared_listing_is_read_again(tmp_path):
+    clock = Clock()
+    with StateStore(tmp_path / "s.sqlite", now=clock) as store:
+        seed(store, ad(source_id="1"))
+        store.save_details(
+            "guarida:1",
+            removed=True,
+            description=None,
+            site_features=[],
+            features={},
+            page_listing=None,
+        )
+        assert store.status("guarida:1") == "gone"
+        seed(store, ad(source_id="1"))  # seen again in the search results
+        assert store.status("guarida:1") == "active"
+        recent = (clock.t - timedelta(minutes=5)).isoformat(timespec="seconds")
+        assert store.keys_to_read("guarida", recent) == ["guarida:1"]
 
 
 # -- Auxiliadora listing page --------------------------------------------------------------

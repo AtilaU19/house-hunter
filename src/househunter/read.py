@@ -92,10 +92,12 @@ def outside_filters(listing: Listing, cfg: Config) -> str | None:
 
 
 def current(listing: Listing, details: dict[str, Any] | None) -> Listing:
-    """The listing with what its page said on top of the search results: a
-    value on the page replaces the one from the results; a value missing on the
-    page keeps the one from the results."""
-    page = details.get("page_listing") if details else None
+    """The listing with its page filling the gaps of the search results. The
+    search results are read on every collection, the page only every
+    ``read.refresh_days``, so a value in the results wins (a newer price), and
+    the page supplies what the results do not say. A page that said the
+    listing was removed is ignored (the listing is active again)."""
+    page = details.get("page_listing") if details and not details.get("removed") else None
     if page is None:
         return listing
     changes = {
@@ -114,9 +116,9 @@ def current(listing: Listing, details: dict[str, Any] | None) -> Listing:
             "city",
             "photo_url",
         )
-        if getattr(page, name) is not None
+        if getattr(listing, name) is None and getattr(page, name) is not None
     }
-    if page.lat is not None and page.lon is not None:
+    if listing.lat is None and page.lat is not None and page.lon is not None:
         changes.update(lat=page.lat, lon=page.lon)
     return replace(listing, **changes)
 

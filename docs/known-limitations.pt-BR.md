@@ -111,6 +111,26 @@ espera a próxima rodada. Um anúncio só é lido de novo depois de
 de um corretor escrito na descrição fica, porque nomes não se distinguem de
 outras palavras. Os textos ficam no estado local, que o git ignora.
 
+## Repetidos (`src/househunter/dedup.py`)
+
+**L27. Os limiares estão no código.** Mesmo prédio: mesmo endereço, ou 40 m
+(15 m quando os dois endereços são informados e diferem); mesma unidade: área a
+até 3 m² ou 5 %, aluguel a até 15 %, similaridade de texto 0,6 (0,85 no mesmo
+site). São ajuste fino, não critério de busca, por isso não estão na
+configuração.
+
+**L28. Prédios vizinhos podem parecer um só.** Quando um anúncio tem coordenadas
+mas não endereço, outro prédio a até 40 m com a mesma área e aluguel próximo é
+tomado como o mesmo prédio.
+
+**L29. Acima de 2.000 anúncios ativos** os anúncios localizados só se comparam
+dentro do mesmo endereço ou célula de 100 m (os sem localização continuam
+comparados por texto com todos).
+
+**L30. Muitos anúncios no mesmo endereço deixam o processo lento.** Milhares de
+anúncios de um prédio em vários sites fazem o agrupamento levar dezenas de
+segundos, porque cada par é comparado.
+
 ## Gate de revisão (`.claude/skills/commit-review/`)
 
 **L9. O gate não tem testes automatizados.** Foi conferido à mão em

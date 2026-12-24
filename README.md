@@ -51,7 +51,9 @@ cp config/example.yaml config/local.yaml   # edit it with your own criteria
 (`--source guarida` for one site) and records them in the local state.
 `house-hunter read` then reads the page of each new or outdated listing that
 still fits the search (description, the site's feature list, fees) and extracts
-features from the text. `house-hunter status` shows how many listings are
+features from the text. `house-hunter dedup` finds which listings are the same
+property (on several sites, or twice on one) and which share a building.
+`house-hunter status` shows how many listings are
 active or gone and the latest collection runs.
 
 ## Collectors
@@ -68,6 +70,12 @@ the site says it has; anything less (or more) is recorded as partial, with the
 reason. A fee or rent printed as 0 is kept as not informed, since sites print 0
 both for "none" and for "not filled in". Search and listing pages are never
 cached: results change, and listing pages can carry the agent's contacts.
+
+Two listings are joined as one property only on positive evidence: the same
+building (same address, or coordinates a few meters apart) with the same area
+and a close rent, or the same text. A missing value never joins them, two
+listings with different bedrooms never join, and two units of one building on
+the same site stay apart unless their texts are copies.
 
 Features read from each listing page are tri-state: yes when the text or the
 site states it, no only when the text says so ("sem elevador"), unknown
@@ -118,7 +126,7 @@ variable named in `output.credentials_env`.
 | 1 | Data model, local state between runs, polite HTTP client ✅ |
 | 2 | First collectors (Guarida, Auxiliadora), rent searches ✅ |
 | 3 | Reading each listing into structured fields ✅ |
-| 4 | Duplicate detection |
+| 4 | Duplicate detection ✅ |
 | 5 | Geocoding, official neighborhood, flood layers, elevation |
 | 6 | Access to places, price reference and score |
 | 7 | Google Sheets output that preserves your columns, plus `.xlsx` |

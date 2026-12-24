@@ -103,6 +103,25 @@ for the next run. A listing is read again only after `read.refresh_days`.
 name written in the description stays, since names cannot be told apart from
 other words. The texts stay in the local state, which git ignores.
 
+## Duplicates (`src/househunter/dedup.py`)
+
+**L27. Thresholds are fixed in code.** Same building: same address, or 40 m
+(15 m when both addresses are stated and differ); same unit: area within 3 m² or
+5 %, rent within 15 %, text similarity 0.6 (0.85 on one site). They are tuning,
+not search criteria, so they are not in the configuration.
+
+**L28. Neighboring buildings can look like one.** When a listing has
+coordinates but no address, another building within 40 m with the same area and
+a close rent is taken as the same building.
+
+**L29. Above 2,000 active listings** located listings are compared only within
+their address or 100 m grid cell (listings without location are still compared
+by text with every listing).
+
+**L30. Many listings at one address are slow.** Thousands of listings of one
+building on several sites make grouping take tens of seconds, since every pair
+is compared.
+
 ## Review gate (`.claude/skills/commit-review/`)
 
 **L9. The gate has no automated tests.** It was checked by hand against scratch

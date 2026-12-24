@@ -21,8 +21,8 @@ from typing import Any
 
 from househunter.models import PRICE_FIELDS, Listing
 
-SCHEMA_VERSION = 2
-_TABLES = frozenset({"meta", "runs", "listings", "observations", "details"})
+SCHEMA_VERSION = 3
+_TABLES = frozenset({"meta", "runs", "listings", "observations", "details", "groups"})
 
 # What each listing page said (stage 3). One row per listing, replaced on each
 # read. Added in schema 2.
@@ -37,12 +37,29 @@ CREATE TABLE details (
     page_listing TEXT
 );
 """
+# Which listings are the same property and which share a building (stage 4).
+# Replaced as a whole by each dedup run. Added in schema 3.
+_GROUPS = """
+CREATE TABLE groups (
+    key TEXT PRIMARY KEY REFERENCES listings(key),
+    group_id TEXT NOT NULL,
+    building TEXT NOT NULL,
+    reasons TEXT NOT NULL,
+    computed_at TEXT NOT NULL
+);
+CREATE INDEX groups_group ON groups (group_id);
+"""
 # Upgrades from each older schema, applied in order, each in one transaction.
 _UPGRADES = {
     1: (
         "BEGIN;\n"
         + _DETAILS
         + "UPDATE meta SET value = '2' WHERE key = 'schema_version';\nCOMMIT;\n"
+    ),
+    2: (
+        "BEGIN;\n"
+        + _GROUPS
+        + "UPDATE meta SET value = '3' WHERE key = 'schema_version';\nCOMMIT;\n"
     ),
 }
 
@@ -116,6 +133,7 @@ CREATE TABLE observations (
     PRIMARY KEY (run_id, key)
 );
 {details}
+{groups}
 INSERT INTO meta (key, value) VALUES ('schema_version', '{version}');
 COMMIT;
 """
@@ -196,7 +214,9 @@ class StateStore:
             # One transaction: an interrupted first run leaves an empty file,
             # never tables without a schema version.
             try:
-                self._db.executescript(_SCHEMA.format(version=SCHEMA_VERSION, details=_DETAILS))
+                self._db.executescript(
+                    _SCHEMA.format(version=SCHEMA_VERSION, details=_DETAILS, groups=_GROUPS)
+                )
             except sqlite3.Error:
                 if self._db.in_transaction:
                     self._db.rollback()
@@ -466,10 +486,48 @@ class StateStore:
         rows = self._db.execute(
             "SELECT l.key FROM listings l LEFT JOIN details d ON d.key = l.key "
             "WHERE l.source = ? AND l.status = 'active' "
-            "AND (d.key IS NULL OR d.read_at < ?) ORDER BY d.read_at IS NOT NULL, d.read_at, l.key",
+            "AND (d.key IS NULL OR d.read_at < ? OR d.removed = 1) "
+            "ORDER BY d.read_at IS NOT NULL, d.read_at, l.key",
             (source, read_before),
         )
         return [r[0] for r in rows]
+
+    # -- groups (stage 4) ------------------------------------------------------
+
+    def replace_groups(self, groups: list[tuple[tuple[str, ...], str, tuple[str, ...]]]) -> None:
+        """Replace every group: (member keys, building id, reasons). The group id
+        is its smallest key."""
+        now = self._stamp()
+        with self._tx() as db:
+            db.execute("DELETE FROM groups")
+            for keys, building, reasons in groups:
+                group_id = min(keys)
+                db.executemany(
+                    "INSERT INTO groups (key, group_id, building, reasons, computed_at) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    [(k, group_id, building, _json(list(reasons)), now) for k in keys],
+                )
+
+    def groups(self) -> list[dict[str, Any]]:
+        """Every group of active listings: {"id", "keys", "building", "reasons",
+        "computed_at"}. Listings gone since the last dedup are left out."""
+        found: dict[str, dict[str, Any]] = {}
+        for row in self._db.execute(
+            "SELECT g.* FROM groups g JOIN listings l ON l.key = g.key "
+            "WHERE l.status = 'active' ORDER BY g.group_id, g.key"
+        ):
+            entry = found.setdefault(
+                row["group_id"],
+                {
+                    "id": row["group_id"],
+                    "keys": [],
+                    "building": row["building"],
+                    "reasons": _load(row["reasons"], "group"),
+                    "computed_at": row["computed_at"],
+                },
+            )
+            entry["keys"].append(row["key"])
+        return list(found.values())
 
     def price_history(self, key: str) -> list[tuple[str, dict[str, float | None]]]:
         """Observed prices over time, one entry per change (first sighting included)."""

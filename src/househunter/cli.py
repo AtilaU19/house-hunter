@@ -14,6 +14,7 @@ from pathlib import Path
 from househunter import __version__
 from househunter.collect import run_collection
 from househunter.config import Config, ConfigError, load_config
+from househunter.dedup_step import run_dedup
 from househunter.read import run_read
 from househunter.state import StateError, StateStore
 
@@ -21,7 +22,6 @@ DEFAULT_CONFIG = Path("config/local.yaml")
 
 # step name -> (help text, plan stage that implements it)
 PLANNED_STEPS = {
-    "dedup": ("merge listings of the same property", 4),
     "locate": ("geocode and assign the official neighborhood", 5),
     "flood": ("measure distances to the region's flood layers", 5),
     "places": ("compute access to the configured places", 6),
@@ -90,6 +90,7 @@ def build_parser() -> argparse.ArgumentParser:
     read.add_argument(
         "--source", action="append", metavar="SITE", help="read only this site (repeatable)"
     )
+    sub.add_parser("dedup", help="find which listings are the same property")
     collect = sub.add_parser("collect", help="collect listings from each configured site")
     collect.add_argument(
         "--source",
@@ -128,6 +129,13 @@ def main(argv: list[str] | None = None) -> int:
         return _collect(cfg, args.source)
     if args.command == "read":
         return _read(cfg, args.source)
+    if args.command == "dedup":
+        try:
+            run_dedup(cfg)
+        except (StateError, sqlite3.Error) as exc:
+            print(f"Cannot use the state database: {exc}", file=sys.stderr)
+            return 1
+        return 0
     print(_summary(cfg))
     return 0
 

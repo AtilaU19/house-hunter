@@ -54,7 +54,9 @@ cp config/example.yaml config/local.yaml   # edite com os seus critérios
 (`--source guarida` para um só) e os grava no estado local.
 `house-hunter read` lê então a página de cada anúncio novo ou desatualizado que
 ainda serve para a busca (descrição, lista de características do site, taxas) e
-extrai as características do texto. `house-hunter status` mostra quantos imóveis
+extrai as características do texto. `house-hunter dedup` descobre quais anúncios
+são o mesmo imóvel (em vários sites, ou duas vezes no mesmo) e quais ficam no
+mesmo prédio. `house-hunter status` mostra quantos imóveis
 estão ativos ou saíram do ar e as últimas rodadas de coleta.
 
 ## Coletores
@@ -72,6 +74,12 @@ parcial, com o motivo. Uma taxa ou aluguel impresso como 0 fica como não
 informado, porque os sites imprimem 0 tanto para "não tem" quanto para "não
 preenchido". As páginas de busca e de anúncio nunca vão para o cache: os
 resultados mudam, e a página do anúncio pode trazer os contatos do corretor.
+
+Dois anúncios só viram o mesmo imóvel com evidência positiva: mesmo prédio
+(mesmo endereço, ou coordenadas a poucos metros) com a mesma área e aluguel
+próximo, ou o mesmo texto. Um valor ausente nunca junta, dois anúncios com
+quartos diferentes nunca juntam, e duas unidades do mesmo prédio no mesmo site
+ficam separadas, a menos que os textos sejam cópia.
 
 As características lidas da página de cada anúncio têm três estados: sim quando
 o texto ou o site informa, não só quando o texto diz ("sem elevador"),
@@ -124,7 +132,7 @@ ambiente indicada em `output.credentials_env`.
 | 1 | Modelo de dados, estado local entre rodadas, cliente HTTP educado ✅ |
 | 2 | Primeiros coletores (Guarida, Auxiliadora), buscas de aluguel ✅ |
 | 3 | Leitura de cada anúncio em campos estruturados ✅ |
-| 4 | Remoção de repetidos |
+| 4 | Remoção de repetidos ✅ |
 | 5 | Localização, bairro oficial, camadas de enchente, altitude |
 | 6 | Acesso aos locais, referência de preço e score |
 | 7 | Planilha do Google que preserva as suas colunas, e `.xlsx` |
