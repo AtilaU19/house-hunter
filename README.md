@@ -73,7 +73,8 @@ and neither does a run that found no listing at all (more likely a changed page
 than a site emptied overnight).
 
 The `http` section sets the pause between requests to the same site
-(`delay_seconds`, at least 2; a longer `Crawl-delay` in `robots.txt` wins), the
+(`delay_seconds`, at least 2; a longer `Crawl-delay` in `robots.txt` wins, and a
+site asking for more than 60 seconds is skipped), the
 maximum number of requests per site in one run, an optional contact added to
 the User-Agent, and how long downloaded pages are reused (`cache_hours`; `0`
 turns the cache off). A site whose `robots.txt` cannot be read is skipped; one

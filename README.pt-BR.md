@@ -77,7 +77,7 @@ que mudou do que um site esvaziado de um dia para o outro).
 
 A seção `http` define a pausa entre requisições ao mesmo site
 (`delay_seconds`, no mínimo 2; um `Crawl-delay` maior no `robots.txt`
-prevalece), o máximo de requisições por site numa rodada, um contato opcional
+prevalece, e um site que pede mais de 60 segundos é pulado), o máximo de requisições por site numa rodada, um contato opcional
 incluído na identificação (User-Agent) e por quanto tempo as páginas baixadas
 são reaproveitadas (`cache_hours`; `0` desliga o cache). Um site cujo
 `robots.txt` não pode ser lido é pulado; um que responde a ele com 403 ou 429

@@ -5,7 +5,7 @@
 Comportamentos conhecidos, considerados aceitáveis por enquanto e registrados
 para serem revistos depois. Cada item diz por que ficou assim e o que o
 corrigiria. Quando um for corrigido, remova-o deste arquivo e da versão em
-inglês no mesmo commit.
+inglês no mesmo commit. Os números não são reaproveitados: uma lacuna é um item corrigido.
 
 ## Cliente HTTP (`src/househunter/http.py`)
 
@@ -24,12 +24,6 @@ proibido".** A RFC 9309 trata 4xx no robots.txt como "sem regras"; este cliente
 resultado (nada é baixado) é o mesmo, mas a exceção é `Blocked`, não
 `Disallowed`.
 *Correção:* nenhuma, a menos que um coletor precise distinguir os dois casos.
-
-**L3. Sem limite máximo para `Crawl-delay`.** Um site que pede uma pausa muito
-longa é obedecido, o que pode fazer uma rodada levar horas. O limite de
-requisições por site restringe o total de requisições, não o tempo.
-*Correção:* acima de um limite definido na configuração, pular o site com uma
-mensagem clara em vez de esperar.
 
 **L4. `site.test` e `www.site.test` são sites separados.** Pausa, limite e
 bloqueio valem por nome de host, como o robots.txt. Um bloqueio em um nome não

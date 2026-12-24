@@ -2,10 +2,12 @@
 
 Rules (see the README):
 - one request at a time, with a pause between requests to the same host that
-  is the larger of the configured delay and the site's robots.txt Crawl-delay;
-- robots.txt is respected (redirects followed, up to 5); when it cannot be
-  read (server error, network error) the site is skipped rather than assumed
-  open; 401 means "disallow all" and 403/429 count as a block, as anywhere;
+  is the larger of the configured delay and the site's robots.txt Crawl-delay
+  (a site asking for more than 60 seconds is skipped, not waited for);
+- robots.txt is respected as RFC 9309 defines it (wildcards, longest match,
+  redirects followed up to 5; see robots.py); when it cannot be read (server
+  error, network error) the site is skipped rather than assumed open; 401
+  means "disallow all" and 403/429 count as a block, as anywhere;
 - an honest User-Agent naming the project, never a browser imitation;
 - a cap on requests per host per run;
 - the first block (HTTP 403 or 429, or a CAPTCHA/verification page with any
@@ -27,7 +29,6 @@ import threading
 import time
 import urllib.error
 import urllib.request
-import urllib.robotparser
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -37,6 +38,7 @@ from urllib.parse import urljoin, urlsplit
 
 from househunter import __version__
 from househunter.config import MIN_DELAY_SECONDS
+from househunter.robots import RobotsRules, decode_robots
 
 if TYPE_CHECKING:
     from househunter.config import Config
@@ -48,6 +50,8 @@ log = logging.getLogger(__name__)
 DEFAULT_TIMEOUT = 30.0
 DEFAULT_MAX_BYTES = 10 * 1024 * 1024
 BLOCK_STATUSES = frozenset({403, 429})
+# A site asking for a longer pause than this is skipped instead of waited for.
+MAX_CRAWL_DELAY_SECONDS = 60.0
 REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 
 # Pages that are a verification wall rather than content. Kept specific on
@@ -168,7 +172,7 @@ class _HostState:
     last_request: float | None = None
     requests: int = 0
     blocked: str | None = None
-    robots: urllib.robotparser.RobotFileParser | None = None
+    robots: RobotsRules | None = None
     robots_error: str | None = None
     crawl_delay: float = 0.0
 
@@ -187,6 +191,7 @@ class PoliteClient:
     timeout: float = DEFAULT_TIMEOUT
     max_bytes: int = DEFAULT_MAX_BYTES
     max_redirects: int = 5
+    max_crawl_delay: float = MAX_CRAWL_DELAY_SECONDS
     _hosts: dict[str, _HostState] = field(default_factory=dict, init=False, repr=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
 
@@ -325,12 +330,11 @@ class PoliteClient:
         if state.robots_error is not None:
             raise Disallowed(f"{host}: {state.robots_error}; skipping the site")
         assert state.robots is not None
-        if not state.robots.can_fetch(ROBOTS_TOKEN, url):
+        if not state.robots.can_fetch(url):
             raise Disallowed(f"robots.txt of {host} does not allow {url}")
 
     def _load_robots(self, origin: str, state: _HostState) -> None:
         robots_url = f"{origin}/robots.txt"
-        parser = urllib.robotparser.RobotFileParser(robots_url)
         target = robots_url
         try:
             # Redirects are followed (RFC 9309 asks for at least five); each
@@ -353,20 +357,22 @@ class PoliteClient:
             return
         # 403 and 429 never get here: like on any page, they block the host.
         if raw.status == 401:
-            parser.disallow_all = True
+            rules = RobotsRules.disallow_all()
         elif 400 <= raw.status < 500:
-            parser.allow_all = True
+            rules = RobotsRules.allow_all()
         elif raw.status != 200:
             state.robots_error = f"robots.txt answered HTTP {raw.status}"
             return
         else:
-            parser.parse(raw.body.decode("utf-8", errors="replace").splitlines())
-            delay = parser.crawl_delay(ROBOTS_TOKEN)
-            try:
-                state.crawl_delay = float(delay) if delay is not None else 0.0
-            except (TypeError, ValueError):
-                state.crawl_delay = 0.0
-        state.robots = parser
+            rules = RobotsRules.parse(decode_robots(raw.body), ROBOTS_TOKEN)
+        if rules.crawl_delay > self.max_crawl_delay:
+            state.robots_error = (
+                f"robots.txt asks for a Crawl-delay of {rules.crawl_delay:g} s, above the "
+                f"{self.max_crawl_delay:g} s this client waits"
+            )
+            return
+        state.crawl_delay = rules.crawl_delay
+        state.robots = rules
 
     # -- cache --------------------------------------------------------------
 

@@ -414,3 +414,24 @@ def test_urllib_transport_wraps_protocol_errors(monkeypatch):
     monkeypatch.setattr(hh_http._OPENER, "open", bad_status)
     with pytest.raises(FetchError):
         hh_http.urllib_transport("https://a.org/1", {}, 1.0, 100)
+
+
+def test_client_applies_wildcard_rules():
+    web = FakeWeb(
+        {
+            "https://a.org/robots.txt": b"User-agent: *\nAllow: /\nDisallow: /*?*\n",
+            "https://a.org/list/": b"page 1",
+        }
+    )
+    c = client(web)
+    assert c.get("https://a.org/list/").text() == "page 1"
+    with pytest.raises(Disallowed):
+        c.get("https://a.org/list/?pg=2")
+    assert "https://a.org/list/?pg=2" not in web.urls()
+
+
+def test_very_long_crawl_delay_skips_the_site():
+    web = FakeWeb({"https://a.org/robots.txt": b"User-agent: *\nCrawl-delay: 86400\n"})
+    with pytest.raises(Disallowed, match="Crawl-delay of 86400"):
+        client(web).get("https://a.org/1")
+    assert web.slept == [] and len(web.calls) == 1

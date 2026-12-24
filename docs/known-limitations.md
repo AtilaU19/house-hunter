@@ -5,7 +5,7 @@
 Behavior that is known, judged acceptable for now and kept on record so it is
 revisited later. Each item says why it was left as it is and what would fix it.
 When one is fixed, remove it from this file and from the Portuguese version in
-the same commit.
+the same commit. Numbers are not reused, so a gap is a fixed item.
 
 ## HTTP client (`src/househunter/http.py`)
 
@@ -21,12 +21,6 @@ all".** RFC 9309 treats 4xx on robots.txt as "no rules"; this client is stricter
 and treats 403/429 as a block, as on any page. The outcome (nothing is fetched)
 is the same, but the exception raised is `Blocked`, not `Disallowed`.
 *Fix:* none needed unless a collector must tell the two cases apart.
-
-**L3. No upper limit for `Crawl-delay`.** A site asking for a very long delay is
-obeyed, which can make a run take hours. The per-site request cap bounds the
-total number of requests, not the time.
-*Fix:* above a threshold set in the configuration, skip the site with a clear
-message instead of waiting.
 
 **L4. `site.test` and `www.site.test` are separate hosts.** Pause, cap and block
 are kept per host name, as robots.txt is. A block on one name does not stop
