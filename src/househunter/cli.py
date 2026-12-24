@@ -7,11 +7,13 @@ not built yet are listed with the plan stage that delivers them.
 from __future__ import annotations
 
 import argparse
+import sqlite3
 import sys
 from pathlib import Path
 
 from househunter import __version__
 from househunter.config import Config, ConfigError, load_config
+from househunter.state import StateError, StateStore
 
 DEFAULT_CONFIG = Path("config/local.yaml")
 
@@ -82,6 +84,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", required=True, metavar="command")
     sub.add_parser("check-config", help="validate the configuration and print a summary")
+    status = sub.add_parser("status", help="show recent runs and what changed in each")
+    status.add_argument("--runs", type=int, default=10, help="how many runs to show (default 10)")
     for name, (text, stage) in PLANNED_STEPS.items():
         sub.add_parser(name, help=f"{text} [planned, stage {stage}]")
     return parser
@@ -107,5 +111,37 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as exc:
         print(exc, file=sys.stderr)
         return 1
+    if args.command == "status":
+        return _status(cfg, args.runs)
     print(_summary(cfg))
+    return 0
+
+
+def _status(cfg: Config, limit: int) -> int:
+    path = cfg.data_dir / "state.sqlite"
+    if not path.exists():
+        print(f"No state yet ({path} does not exist). Run a collection first.")
+        return 0
+    try:
+        with StateStore(path) as store:
+            active, gone = store.count("active"), store.count("gone")
+            runs = store.runs(max(limit, 1))
+    except (StateError, sqlite3.Error) as exc:
+        print(f"Cannot read the state database: {exc}", file=sys.stderr)
+        return 1
+    print(f"State: {path}  ({active} active listings, {gone} gone)")
+    for run in runs:
+        if run.finished_at is None:
+            outcome = "running or interrupted"
+        else:
+            outcome = "complete" if run.complete else f"partial ({run.note or 'stopped early'})"
+        c = run.counts
+        changes = (
+            f"new {c.get('new', 0)}, price {c.get('price_changed', 0)}, "
+            f"other {c.get('changed', 0)}, back {c.get('reappeared', 0)}, "
+            f"same {c.get('unchanged', 0)}, gone {c.get('gone', 0)}"
+            if c
+            else "no counts"
+        )
+        print(f"  #{run.run_id} {run.started_at} {run.source}: {outcome}; {changes}")
     return 0

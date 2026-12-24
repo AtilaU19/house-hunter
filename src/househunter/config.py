@@ -38,6 +38,7 @@ SCORE_CRITERIA = {
     ),
 }
 MIN_DELAY_SECONDS = 2.0
+MAX_CACHE_HOURS = 24.0 * 366
 REGION_ID = re.compile(r"^[a-z0-9_]+$")
 
 
@@ -107,6 +108,7 @@ class Http:
     delay_seconds: float = 5.0
     max_requests_per_site: int = 200
     contact: str = ""
+    cache_hours: float = 24.0
 
 
 @dataclass(frozen=True)
@@ -132,6 +134,7 @@ class Config:
     sources: tuple[str, ...]
     http: Http
     output: Output
+    data_dir: Path
     path: Path
 
 
@@ -551,11 +554,24 @@ def load_config(path: str | Path, regions_dir: str | Path | None = None) -> Conf
     cap = _count(h, "max_requests_per_site", "http.max_requests_per_site", 200, problems)
     if cap < 1:
         problems.append("http.max_requests_per_site must be at least 1")
+    contact = _text(h.get("contact"), "http.contact", problems) or ""
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in contact):
+        problems.append("http.contact must be a single line of text")
+        contact = ""
+    cache_hours = (
+        _number(h.get("cache_hours", 24.0), "http.cache_hours", problems, minimum=0, required=True)
+        or 0.0
+    )
+    if cache_hours > MAX_CACHE_HOURS:
+        problems.append(f"http.cache_hours must be at most {MAX_CACHE_HOURS:g} (one year)")
+        cache_hours = MAX_CACHE_HOURS
     http = Http(
         delay_seconds=delay or MIN_DELAY_SECONDS,
         max_requests_per_site=max(cap, 1),
-        contact=_text(h.get("contact"), "http.contact", problems) or "",
+        contact=contact,
+        cache_hours=cache_hours,
     )
+    data_dir = Path(_text(data.get("data_dir"), "data_dir", problems) or "data")
     o = _section(data, "output", problems)
     output = Output(
         google_sheet_id=_text(o.get("google_sheet_id"), "output.google_sheet_id", problems),
@@ -581,5 +597,6 @@ def load_config(path: str | Path, regions_dir: str | Path | None = None) -> Conf
         sources=sources,
         http=http,
         output=output,
+        data_dir=data_dir,
         path=path,
     )

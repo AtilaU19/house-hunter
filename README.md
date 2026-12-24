@@ -8,9 +8,10 @@ Find real estate listings for rent or purchase, remove duplicates across sites,
 check location, flood risk and access to the places that matter to you, score
 each property, and keep everything in a Google Sheet with an interactive map.
 
-> **Status: early development.** Only the configuration format and its validation
-> exist so far. The pipeline steps are being built one at a time (see
-> [Roadmap](#roadmap)).
+> **Status: early development.** So far there are the configuration format and
+> its validation, the local state database and the polite HTTP client that
+> collectors will use. No site is collected yet: the pipeline steps are being
+> built one at a time (see [Roadmap](#roadmap)).
 
 ## Design principles
 
@@ -46,6 +47,9 @@ cp config/example.yaml config/local.yaml   # edit it with your own criteria
 
 `config/local.yaml` and the `data/` folder are ignored by git.
 
+`house-hunter status` shows how many listings are active or gone and the latest
+collection runs.
+
 ## Configuration
 
 - `config/example.yaml`: a fully commented, fictitious search. Copy it to
@@ -60,6 +64,21 @@ A search sets the mode (`rent` or `buy`), the mandatory filters, the places that
 must be reachable, neighborhood priority tiers, flood distance thresholds, the
 scoring weights (adding up to 100) and the sites to collect from.
 
+`data_dir` (default `data`, relative to the folder you run the command from)
+holds the local state database, `state.sqlite`, and the page cache. The
+database keeps every listing seen, when it was first and last seen, and each
+price observed. A listing is marked as gone only after a run of its site that
+went through to the end: a run stopped by a block or an error marks nothing,
+and neither does a run that found no listing at all (more likely a changed page
+than a site emptied overnight).
+
+The `http` section sets the pause between requests to the same site
+(`delay_seconds`, at least 2; a longer `Crawl-delay` in `robots.txt` wins), the
+maximum number of requests per site in one run, an optional contact added to
+the User-Agent, and how long downloaded pages are reused (`cache_hours`; `0`
+turns the cache off). A site whose `robots.txt` cannot be read is skipped; one
+that answers it with 403 or 429 counts as a block.
+
 The Google Sheet id goes only in `config/local.yaml`. The service account key
 file stays outside the repository; its path is read from the environment
 variable named in `output.credentials_env`.
@@ -69,7 +88,7 @@ variable named in `output.credentials_env`.
 | Stage | Content |
 |---|---|
 | 0 | Project skeleton, configuration format and validation ✅ |
-| 1 | Data model, local state between runs, polite HTTP client |
+| 1 | Data model, local state between runs, polite HTTP client ✅ |
 | 2 | First collectors (Guarida, Auxiliadora, Chaves na Mão) |
 | 3 | Reading each listing into structured fields |
 | 4 | Duplicate detection |

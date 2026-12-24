@@ -4,7 +4,8 @@
 # Runs lint, format check, tests and the example-config validation on a clean
 # checkout of the target commit (a throwaway git worktree, so uncommitted files
 # never leak into the result), then scans the commit for secrets, personal data
-# and forbidden paths, and checks author e-mails (the repository is public).
+# and forbidden paths, and checks author e-mails and commit-message trailers
+# (the repository is public).
 #
 # Usage: check-commit.sh [<commit> | <base>..<head>]
 #   default: commits not yet on the upstream branch; without an upstream, the
@@ -139,6 +140,21 @@ fi
 emails="$(git log --format='%ae%n%ce' "$log_range" | sort -u | grep -vE 'users\.noreply\.github\.com$|^noreply@github\.com$' || true)"
 if [[ -z "$emails" ]]; then pass "author/committer e-mails are GitHub noreply"
 else fail "non-noreply author/committer e-mails (public repository):"; sed 's/^/      /' <<<"$emails"; fi
+
+# --- commit-message attribution ---------------------------------------------
+# Commits carry only the maintainer as author: no co-author trailers and no
+# tool attribution lines. Matched only at the start of a line (trailer form),
+# so prose that quotes the rule does not count. git, not awk, does the
+# matching, and a git failure is a FAIL, never a silent pass.
+if attrib="$(git log -i -E --format='%h %s' \
+    --grep='^[[:space:]]*co-authored-by:' \
+    --grep='^[^[:alnum:]]*generated (with|by) \[?claude( code)?\]?' \
+    "$log_range")"; then
+  if [[ -z "$attrib" ]]; then pass "no co-author or tool attribution in commit messages"
+  else fail "commit messages with co-author or tool attribution:"; sed 's/^/      /' <<<"$attrib"; fi
+else
+  fail "could not read commit messages for the attribution check"
+fi
 
 echo
 if ((failures)); then echo "Result: $failures check(s) failed"; exit 1; fi

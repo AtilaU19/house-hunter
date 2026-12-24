@@ -1,0 +1,385 @@
+"""Local state shared by every step and kept between runs (SQLite).
+
+Each collection run of a site records the listings it saw. Comparing a run
+with what was stored tells what is new, what changed price, what changed in
+other ways, what came back and, only after a *complete* run, what went
+offline. A run stopped early (a block, the request cap, an error) never marks
+listings as gone: not seeing an ad in a partial run says nothing about it.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from enum import Enum
+from pathlib import Path
+from typing import Any
+
+from househunter.models import PRICE_FIELDS, Listing
+
+SCHEMA_VERSION = 1
+_TABLES = frozenset({"meta", "runs", "listings", "observations"})
+
+
+class StateError(RuntimeError):
+    """The state database cannot be used as asked."""
+
+
+class ChangeKind(str, Enum):
+    NEW = "new"
+    REAPPEARED = "reappeared"
+    PRICE_CHANGED = "price_changed"
+    CHANGED = "changed"
+    UNCHANGED = "unchanged"
+
+
+@dataclass(frozen=True)
+class Change:
+    key: str
+    kind: ChangeKind
+    previous_prices: dict[str, float | None] | None
+    prices: dict[str, float | None]
+
+
+@dataclass(frozen=True)
+class RunSummary:
+    run_id: int
+    source: str
+    started_at: str
+    finished_at: str | None
+    complete: bool | None
+    note: str
+    counts: dict[str, int]
+    gone: tuple[str, ...]
+
+
+def utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+_SCHEMA = """
+BEGIN;
+CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    source TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    finished_at TEXT,
+    complete INTEGER,
+    note TEXT NOT NULL DEFAULT '',
+    counts TEXT
+);
+CREATE TABLE listings (
+    key TEXT PRIMARY KEY,
+    source TEXT NOT NULL,
+    data TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('active', 'gone')),
+    first_seen TEXT NOT NULL,
+    last_seen TEXT NOT NULL,
+    last_run_id INTEGER NOT NULL REFERENCES runs(id),
+    gone_at TEXT
+);
+CREATE INDEX listings_source ON listings (source, status);
+CREATE TABLE observations (
+    run_id INTEGER NOT NULL REFERENCES runs(id),
+    key TEXT NOT NULL REFERENCES listings(key),
+    observed_at TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    prices TEXT NOT NULL,
+    previous_prices TEXT,
+    PRIMARY KEY (run_id, key)
+);
+INSERT INTO meta (key, value) VALUES ('schema_version', '{version}');
+COMMIT;
+"""
+
+
+def _json(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True)
+
+
+def _load(text: str, what: str) -> Any:
+    try:
+        return json.loads(text)
+    except (TypeError, ValueError) as exc:
+        raise StateError(f"the state database has an unreadable {what}: {exc}") from None
+
+
+def _listing(text: str) -> Listing:
+    try:
+        return Listing.from_dict(_load(text, "listing"))
+    except (TypeError, ValueError) as exc:
+        raise StateError(f"the state database has an invalid listing: {exc}") from None
+
+
+def _without_prices(data: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in data.items() if k not in PRICE_FIELDS}
+
+
+class StateStore:
+    """The state database. Use as a context manager or call close()."""
+
+    def __init__(self, path: str | Path, *, now: Callable[[], datetime] = utc_now):
+        self.path = Path(path)
+        self._now = now
+        try:
+            if str(path) != ":memory:":
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+            self._db = sqlite3.connect(str(path))
+        except (OSError, sqlite3.Error) as exc:
+            raise StateError(f"cannot open {self.path}: {exc}") from exc
+        try:
+            self._db.row_factory = sqlite3.Row
+            self._db.execute("PRAGMA foreign_keys = ON")
+            self._migrate()
+        except sqlite3.DatabaseError as exc:
+            self._db.close()
+            raise StateError(f"{self.path} is not a usable state database: {exc}") from exc
+        except StateError:
+            self._db.close()
+            raise
+
+    # -- lifecycle ----------------------------------------------------------
+
+    def close(self) -> None:
+        self._db.close()
+
+    def __enter__(self) -> StateStore:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    @contextmanager
+    def _tx(self) -> Iterator[sqlite3.Connection]:
+        with self._db:
+            yield self._db
+
+    def _stamp(self) -> str:
+        moment = self._now()
+        if moment.tzinfo is None:
+            raise StateError("the clock must return timezone-aware datetimes")
+        return moment.astimezone(timezone.utc).isoformat(timespec="seconds")
+
+    def _migrate(self) -> None:
+        tables = {
+            r[0] for r in self._db.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        }
+        if not tables:
+            # One transaction: an interrupted first run leaves an empty file,
+            # never tables without a schema version.
+            try:
+                self._db.executescript(_SCHEMA.format(version=SCHEMA_VERSION))
+            except sqlite3.Error:
+                if self._db.in_transaction:
+                    self._db.rollback()
+                raise
+            return
+        if "meta" not in tables:
+            raise StateError(f"{self.path} is not a House Hunter state database")
+        row = self._db.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
+        try:
+            version = int(row[0]) if row else 0
+        except (TypeError, ValueError):
+            raise StateError(f"{self.path} has an unreadable schema version") from None
+        if version > SCHEMA_VERSION:
+            raise StateError(
+                f"{self.path} was created by a newer House Hunter (schema {version}); "
+                "update House Hunter to use it"
+            )
+        if version < SCHEMA_VERSION:
+            raise StateError(f"{self.path} has an unsupported schema version {version}")
+        if not _TABLES <= tables:
+            missing = ", ".join(sorted(_TABLES - tables))
+            raise StateError(f"{self.path} is incomplete (missing tables: {missing})")
+
+    # -- runs ---------------------------------------------------------------
+
+    def start_run(self, source: str) -> int:
+        if not isinstance(source, str) or not source.strip() or ":" in source:
+            raise StateError(f"invalid source name {source!r}")
+        with self._tx() as db:
+            cur = db.execute(
+                "INSERT INTO runs (source, started_at) VALUES (?, ?)", (source, self._stamp())
+            )
+        return int(cur.lastrowid)
+
+    def _open_run(self, run_id: int) -> sqlite3.Row:
+        run = self._db.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
+        if run is None:
+            raise StateError(f"run {run_id} does not exist")
+        if run["finished_at"] is not None:
+            raise StateError(f"run {run_id} is already finished")
+        return run
+
+    def record(self, run_id: int, listing: Listing) -> Change:
+        """Store one listing seen in an open run and say how it changed."""
+        run = self._open_run(run_id)
+        if listing.source != run["source"]:
+            raise StateError(
+                f"listing from '{listing.source}' recorded in a run of '{run['source']}'"
+            )
+        now = self._stamp()
+        data = listing.to_dict()
+        prices = listing.prices()
+        with self._tx() as db:
+            seen = db.execute(
+                "SELECT kind, prices, previous_prices FROM observations "
+                "WHERE run_id = ? AND key = ?",
+                (run_id, listing.key),
+            ).fetchone()
+            if seen is not None:
+                # Same ad on two result pages of one run: keep the first verdict.
+                db.execute("UPDATE listings SET data = ? WHERE key = ?", (_json(data), listing.key))
+                previous = (
+                    _load(seen["previous_prices"], "price record")
+                    if seen["previous_prices"]
+                    else None
+                )
+                return Change(listing.key, ChangeKind(seen["kind"]), previous, prices)
+
+            old = db.execute("SELECT * FROM listings WHERE key = ?", (listing.key,)).fetchone()
+            previous_prices = None
+            if old is None:
+                kind = ChangeKind.NEW
+                db.execute(
+                    "INSERT INTO listings (key, source, data, status, first_seen, last_seen, "
+                    "last_run_id) VALUES (?, ?, ?, 'active', ?, ?, ?)",
+                    (listing.key, listing.source, _json(data), now, now, run_id),
+                )
+            else:
+                old_data = _load(old["data"], "listing")
+                if not isinstance(old_data, dict):
+                    raise StateError(f"the state database has an invalid listing {listing.key}")
+                previous_prices = {k: old_data.get(k) for k in PRICE_FIELDS}
+                if old["status"] == "gone":
+                    kind = ChangeKind.REAPPEARED
+                elif previous_prices != prices:
+                    kind = ChangeKind.PRICE_CHANGED
+                elif _without_prices(old_data) != _without_prices(data):
+                    kind = ChangeKind.CHANGED
+                else:
+                    kind = ChangeKind.UNCHANGED
+                db.execute(
+                    "UPDATE listings SET data = ?, status = 'active', last_seen = ?, "
+                    "last_run_id = ?, gone_at = NULL WHERE key = ?",
+                    (_json(data), now, run_id, listing.key),
+                )
+            db.execute(
+                "INSERT INTO observations (run_id, key, observed_at, kind, prices, "
+                "previous_prices) VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    run_id,
+                    listing.key,
+                    now,
+                    kind.value,
+                    _json(prices),
+                    _json(previous_prices) if previous_prices is not None else None,
+                ),
+            )
+        return Change(listing.key, kind, previous_prices, prices)
+
+    def finish_run(self, run_id: int, *, complete: bool, note: str = "") -> RunSummary:
+        """Close a run. Only a complete run marks unseen listings of its source as gone.
+
+        A run declared complete that saw no listing at all marks nothing either:
+        an empty result is more likely a changed page layout than a site with
+        every ad removed at once."""
+        run = self._open_run(run_id)
+        now = self._stamp()
+        with self._tx() as db:
+            gone: list[str] = []
+            seen = db.execute(
+                "SELECT COUNT(*) FROM observations WHERE run_id = ?", (run_id,)
+            ).fetchone()[0]
+            if complete and not seen:
+                note = "; ".join(filter(None, [note, "no listing seen, nothing marked gone"]))
+            if complete and seen:
+                gone = [
+                    r[0]
+                    for r in db.execute(
+                        "SELECT key FROM listings WHERE source = ? AND status = 'active' "
+                        "AND key NOT IN (SELECT key FROM observations WHERE run_id = ?) "
+                        "ORDER BY key",
+                        (run["source"], run_id),
+                    )
+                ]
+                db.executemany(
+                    "UPDATE listings SET status = 'gone', gone_at = ? WHERE key = ?",
+                    [(now, k) for k in gone],
+                )
+            counts = {kind.value: 0 for kind in ChangeKind}
+            for row in db.execute(
+                "SELECT kind, COUNT(*) FROM observations WHERE run_id = ? GROUP BY kind",
+                (run_id,),
+            ):
+                counts[row[0]] = row[1]
+            counts["gone"] = len(gone)
+            db.execute(
+                "UPDATE runs SET finished_at = ?, complete = ?, note = ?, counts = ? WHERE id = ?",
+                (now, int(bool(complete)), note, _json({"counts": counts, "gone": gone}), run_id),
+            )
+        return self.run(run_id)
+
+    def run(self, run_id: int) -> RunSummary:
+        row = self._db.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
+        if row is None:
+            raise StateError(f"run {run_id} does not exist")
+        stored = _load(row["counts"], "run summary") if row["counts"] else {}
+        if not isinstance(stored, dict):
+            raise StateError(f"the state database has an unreadable run summary for run {run_id}")
+        return RunSummary(
+            run_id=row["id"],
+            source=row["source"],
+            started_at=row["started_at"],
+            finished_at=row["finished_at"],
+            complete=None if row["complete"] is None else bool(row["complete"]),
+            note=row["note"],
+            counts=dict(stored.get("counts", {})),
+            gone=tuple(stored.get("gone", ())),
+        )
+
+    def runs(self, limit: int = 20) -> list[RunSummary]:
+        ids = [
+            r[0] for r in self._db.execute("SELECT id FROM runs ORDER BY id DESC LIMIT ?", (limit,))
+        ]
+        return [self.run(i) for i in ids]
+
+    # -- listings -----------------------------------------------------------
+
+    def get(self, key: str) -> Listing | None:
+        row = self._db.execute("SELECT data FROM listings WHERE key = ?", (key,)).fetchone()
+        return _listing(row[0]) if row else None
+
+    def status(self, key: str) -> str | None:
+        row = self._db.execute("SELECT status FROM listings WHERE key = ?", (key,)).fetchone()
+        return row[0] if row else None
+
+    def active(self, source: str | None = None) -> list[Listing]:
+        sql = "SELECT data FROM listings WHERE status = 'active'"
+        args: tuple[Any, ...] = ()
+        if source is not None:
+            sql += " AND source = ?"
+            args = (source,)
+        rows = self._db.execute(sql + " ORDER BY key", args)
+        return [_listing(r[0]) for r in rows]
+
+    def count(self, status: str = "active") -> int:
+        return self._db.execute(
+            "SELECT COUNT(*) FROM listings WHERE status = ?", (status,)
+        ).fetchone()[0]
+
+    def price_history(self, key: str) -> list[tuple[str, dict[str, float | None]]]:
+        """Observed prices over time, one entry per change (first sighting included)."""
+        out: list[tuple[str, dict[str, float | None]]] = []
+        for row in self._db.execute(
+            "SELECT observed_at, prices FROM observations WHERE key = ? ORDER BY run_id", (key,)
+        ):
+            prices = _load(row[1], "price record")
+            if not out or out[-1][1] != prices:
+                out.append((row[0], prices))
+        return out

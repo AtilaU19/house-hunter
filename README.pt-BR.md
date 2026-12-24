@@ -9,9 +9,10 @@ entre sites, confere localização, risco de enchente e acesso aos locais que
 importam para você, dá uma nota a cada imóvel e mantém tudo numa planilha do
 Google com mapa interativo.
 
-> **Situação: início do desenvolvimento.** Por enquanto existem só o formato da
-> configuração e a validação dele. As etapas estão sendo construídas uma a uma
-> (veja o [Roteiro](#roteiro)).
+> **Situação: início do desenvolvimento.** Por enquanto existem o formato da
+> configuração e a validação dele, o banco local de estado e o cliente HTTP
+> educado que os coletores vão usar. Nenhum site é coletado ainda: as etapas
+> estão sendo construídas uma a uma (veja o [Roteiro](#roteiro)).
 
 ## Princípios de desenho
 
@@ -48,6 +49,9 @@ cp config/example.yaml config/local.yaml   # edite com os seus critérios
 
 `config/local.yaml` e a pasta `data/` são ignorados pelo git.
 
+`house-hunter status` mostra quantos imóveis estão ativos ou saíram do ar e as
+últimas rodadas de coleta.
+
 ## Configuração
 
 - `config/example.yaml`: uma busca fictícia, toda comentada. Copie para
@@ -63,6 +67,22 @@ filtros obrigatórios, os locais que precisam ficar acessíveis, as faixas de
 prioridade de bairro, as distâncias mínimas da enchente, os pesos do score
 (somando 100) e os sites a consultar.
 
+`data_dir` (padrão `data`, relativo à pasta de onde o comando é rodado) guarda o
+banco local de estado, `state.sqlite`, e o cache de páginas. O banco guarda
+cada imóvel visto, quando apareceu pela primeira e pela última vez e cada preço
+observado. Um imóvel só é marcado como fora do ar depois de uma rodada do site
+dele que foi até o fim: uma rodada interrompida por bloqueio ou erro não marca
+nada, nem uma rodada que não encontrou anúncio nenhum (mais provável uma página
+que mudou do que um site esvaziado de um dia para o outro).
+
+A seção `http` define a pausa entre requisições ao mesmo site
+(`delay_seconds`, no mínimo 2; um `Crawl-delay` maior no `robots.txt`
+prevalece), o máximo de requisições por site numa rodada, um contato opcional
+incluído na identificação (User-Agent) e por quanto tempo as páginas baixadas
+são reaproveitadas (`cache_hours`; `0` desliga o cache). Um site cujo
+`robots.txt` não pode ser lido é pulado; um que responde a ele com 403 ou 429
+conta como bloqueio.
+
 O ID da planilha do Google vai só em `config/local.yaml`. O arquivo da chave da
 conta de serviço fica fora do repositório; o caminho dele é lido da variável de
 ambiente indicada em `output.credentials_env`.
@@ -72,7 +92,7 @@ ambiente indicada em `output.credentials_env`.
 | Etapa | Conteúdo |
 |---|---|
 | 0 | Esqueleto, formato e validação da configuração ✅ |
-| 1 | Modelo de dados, estado local entre rodadas, cliente HTTP educado |
+| 1 | Modelo de dados, estado local entre rodadas, cliente HTTP educado ✅ |
 | 2 | Primeiros coletores (Guarida, Auxiliadora, Chaves na Mão) |
 | 3 | Leitura de cada anúncio em campos estruturados |
 | 4 | Remoção de repetidos |

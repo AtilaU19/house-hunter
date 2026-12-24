@@ -68,11 +68,15 @@ dedup:
 
 sources: [guarida, auxiliadora, chavesnamao]
 
-# Used from stage 1 (HTTP client) on.
 http:
   delay_seconds: 5            # pause between requests to the same site (minimum 2)
   max_requests_per_site: 200  # per run
   contact: ""                 # optional URL or e-mail sent in the User-Agent
+  cache_hours: 24             # reuse a downloaded page for this long (0 = no cache)
+
+# Folder for the local state, the cache and downloaded layers (ignored by git).
+# A relative path is relative to the folder you run house-hunter from.
+data_dir: data
 
 # Used from stage 7 (sheet output) on.
 output:

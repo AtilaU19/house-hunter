@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import shutil
 from pathlib import Path
 
 import pytest
@@ -278,3 +279,68 @@ def test_cli_reports_empty_region_without_traceback(tmp_path, capsys):
     assert rdir == path.parent / "regions"
     assert main(["--config", str(path), "check-config"]) == 1
     assert "the region file is empty" in capsys.readouterr().err
+
+
+def test_cache_hours_and_data_dir(tmp_path):
+    d = example()
+    cfg = load(d, tmp_path)
+    assert cfg.http.cache_hours == 24 and cfg.data_dir == Path("data")
+
+    d["http"]["cache_hours"] = 0  # zero turns the cache off; it is not an error
+    d["data_dir"] = str(tmp_path / "hh")
+    cfg = load(d, tmp_path)
+    assert cfg.http.cache_hours == 0 and cfg.data_dir == tmp_path / "hh"
+
+    d["http"]["cache_hours"] = -1
+    d["data_dir"] = 3
+    text = problems(d, tmp_path)
+    assert "http.cache_hours" in text and "data_dir" in text
+
+
+def status_config(tmp_path: Path) -> Path:
+    d = example()
+    d["data_dir"] = str(tmp_path / "data")
+    shutil.copytree(REGIONS, tmp_path / "regions")
+    path = tmp_path / "search.yaml"
+    path.write_text(yaml.safe_dump(d, allow_unicode=True), encoding="utf-8")
+    return path
+
+
+def test_cli_status_without_state(tmp_path, capsys):
+    assert main(["-c", str(status_config(tmp_path)), "status"]) == 0
+    assert "No state yet" in capsys.readouterr().out
+
+
+def test_cli_status_shows_runs(tmp_path, capsys):
+    from househunter.models import Listing
+    from househunter.state import StateStore
+
+    cfg_path = status_config(tmp_path)
+    (tmp_path / "data").mkdir()
+    with StateStore(tmp_path / "data" / "state.sqlite") as store:
+        rid = store.start_run("guarida")
+        store.record(rid, Listing(source="guarida", source_id="1", url="https://example.org/1"))
+        store.finish_run(rid, complete=False, note="stopped at page 3")
+        store.start_run("auxiliadora")
+    assert main(["-c", str(cfg_path), "status"]) == 0
+    out = capsys.readouterr().out
+    assert "1 active listings, 0 gone" in out
+    assert "partial (stopped at page 3); new 1" in out
+    assert "auxiliadora: running or interrupted" in out
+
+
+def test_cli_status_reports_a_foreign_database(tmp_path, capsys):
+    cfg_path = status_config(tmp_path)
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "state.sqlite").write_bytes(b"not a database at all, just text" * 10)
+    assert main(["-c", str(cfg_path), "status"]) == 1
+    assert "Traceback" not in capsys.readouterr().err
+
+
+def test_contact_and_cache_hours_limits(tmp_path):
+    d = example()
+    d["http"]["contact"] = "me@example.org\nX-Evil: 1"
+    d["http"]["cache_hours"] = 1e12
+    text = problems(d, tmp_path)
+    assert "http.contact must be a single line" in text
+    assert "http.cache_hours must be at most" in text

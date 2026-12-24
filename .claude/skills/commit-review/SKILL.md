@@ -51,8 +51,9 @@ It builds the head in a throwaway worktree (uncommitted files cannot affect the
 result) and runs ruff, format check, pytest and the example-config validation,
 then scans the files changed by **every commit** of the range for secrets,
 personal data, Google Sheet URLs, local paths and e-mails (a secret added and
-later removed is still caught), checks forbidden tracked paths and author
-e-mails. It needs bash 4+ (on macOS, a newer bash than the system one). Personal
+later removed is still caught), checks forbidden tracked paths, author
+e-mails, and that no commit message carries a `Co-Authored-By` trailer or a
+tool attribution line. It needs bash 4+ (on macOS, a newer bash than the system one). Personal
 terms that must never be published go in `.git/info/review-denylist`, one regex
 per line: that file is local and never committed. Every FAIL is a finding; a
 scan hit is reported as file:line and pattern only, never its value.

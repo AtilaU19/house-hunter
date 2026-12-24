@@ -20,6 +20,10 @@ The repository is public. Nothing personal or secret is ever committed.
   phones, addresses, listing ids) is a finding.
 - No local paths (`/home/<user>/...`) or machine-specific settings.
 - Author e-mails are GitHub `noreply`.
+- Commits name only the maintainer: no `Co-Authored-By` trailers and no tool
+  attribution lines ("Generated with ...") in commit messages or PR descriptions.
+  The script checks commit messages (lines starting with those forms); read PR
+  descriptions by eye.
 
 Check: `scripts/check-commit.sh` covers patterns and paths; read new fixtures
 and docs by eye, because a real address or name has no pattern.
