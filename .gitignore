@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# Personal configuration: never commit
+config/local.yaml
+config/local.*.yaml
+config/*.local.yaml
+
+# Collected data, caches, downloaded layers, outputs
+data/
+
+# Secrets: keep keys outside the repository (e.g. in a password manager)
+.env
+.env.*
+secrets/
+*service-account*.json
+*credentials*.json
+*.pem
+*.key
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store

@@ -1,0 +1,14 @@
+{
+  "name": "commit-review",
+  "version": "0.1.0",
+  "description": "Review House Hunter commits before pushing to the public repository: mechanical gate on a clean checkout, public-repo hygiene, project invariants, correctness and tests, and a skeptical pass by context-free agents verified at the source.",
+  "author": "House Hunter",
+  "dependencies": {
+    "git": "required",
+    "python-venv-with-ruff-and-pytest": "required",
+    "gh": "optional"
+  },
+  "scripts": {
+    "check-commit": "scripts/check-commit.sh"
+  }
+}

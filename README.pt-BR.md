@@ -1,0 +1,108 @@
+# Caçador de Casas
+
+*House Hunter, em inglês.*
+
+[English](README.md)
+
+Busca anúncios de imóveis para alugar ou comprar, junta os anúncios repetidos
+entre sites, confere localização, risco de enchente e acesso aos locais que
+importam para você, dá uma nota a cada imóvel e mantém tudo numa planilha do
+Google com mapa interativo.
+
+> **Situação: início do desenvolvimento.** Por enquanto existem só o formato da
+> configuração e a validação dele. As etapas estão sendo construídas uma a uma
+> (veja o [Roteiro](#roteiro)).
+
+## Princípios
+
+- **Nenhum dado inventado.** O que o anúncio não informa fica `N/I` ou
+  `A confirmar`, nunca é suposto.
+- **Coleta educada.** Uma requisição por vez em cada site, com pausa entre elas
+  (mínimo de 2 segundos), cache, respeito ao `robots.txt` e identificação
+  honesta. A coleta para no primeiro bloqueio (HTTP 403/429, CAPTCHA ou página
+  de verificação). O Caçador de Casas nunca contorna bloqueios, e sites que recusam
+  acesso automatizado não são suportados.
+- **Seus critérios são seus.** Orçamento, bairros, locais e pesos do score ficam
+  num arquivo de configuração fora do controle de versão.
+- **Suas anotações ficam intactas.** A atualização da planilha mexe só nas
+  colunas do Caçador de Casas. Colunas como *Status* e *Notas da visita* nunca são
+  sobrescritas.
+- **Cada etapa roda sozinha.** Coleta, leitura, repetidos, localização, enchente,
+  locais, score, planilha e mapa são comandos separados que compartilham um
+  banco local. Esse banco também registra o que é novo, o que mudou de preço e o
+  que saiu do ar entre uma rodada e outra.
+
+## Começo rápido
+
+Requer Python 3.10 ou mais novo.
+
+```bash
+python -m venv .venv
+.venv/bin/pip install -e ".[dev]"
+cp config/example.yaml config/local.yaml   # edite com os seus critérios
+.venv/bin/house-hunter check-config
+```
+
+`config/local.yaml` e a pasta `data/` são ignorados pelo git.
+
+## Configuração
+
+- `config/example.yaml`: uma busca fictícia, toda comentada. Copie para
+  `config/local.yaml` e edite.
+- `config/regions/<região>.yaml`: dados públicos de uma região (limites,
+  bairros oficiais, camadas de enchente, dados abertos, sites suportados).
+  Porto Alegre vem como região de exemplo.
+
+A busca define a modalidade (`rent` para aluguel ou `buy` para compra), os
+filtros obrigatórios, os locais que precisam ficar acessíveis, as faixas de
+prioridade de bairro, as distâncias mínimas da enchente, os pesos do score
+(somando 100) e os sites a consultar. As chaves do arquivo estão em inglês,
+como o código.
+
+O ID da planilha do Google vai só em `config/local.yaml`. O arquivo da chave da
+conta de serviço fica fora do repositório; o caminho dele é lido da variável de
+ambiente indicada em `output.credentials_env`.
+
+## Roteiro
+
+| Etapa | Conteúdo |
+|---|---|
+| 0 | Esqueleto, formato e validação da configuração ✅ |
+| 1 | Modelo de dados, estado local entre rodadas, cliente HTTP educado |
+| 2 | Primeiros coletores (Guarida, Auxiliadora, Chaves na Mão) |
+| 3 | Leitura de cada anúncio em campos estruturados |
+| 4 | Remoção de repetidos |
+| 5 | Localização, bairro oficial, camadas de enchente, altitude |
+| 6 | Acesso aos locais, referência de preço e score |
+| 7 | Planilha do Google que preserva as suas colunas, e `.xlsx` |
+| 8 | Mapa interativo dentro da planilha (Apps Script + Leaflet) |
+| 9 | Mais coletores |
+
+## Fontes de dados e créditos
+
+A região de exemplo usa só dados públicos, baixados na hora de rodar e nunca
+guardados neste repositório:
+
+- Dados de mapa © colaboradores do OpenStreetMap, ODbL. Geocodificação pelo
+  Nominatim, limitada a uma requisição por segundo, como pede a política de uso.
+- Camadas de enchente: mapeamento UFRGS/IPH v1.4, CC BY 4.0
+  (<https://zenodo.org/records/14617475>).
+- Dados abertos da Prefeitura de Porto Alegre (<https://dadosabertos.poa.br>).
+
+As distâncias da enchente e os tempos de ônibus são estimativas. Confirme
+sempre no local.
+
+## Uso responsável
+
+Você responde pelo cumprimento dos termos de uso de cada site que consultar.
+Mantenha as pausas padrão, colete só o necessário e não redistribua o texto nem
+as fotos dos anúncios.
+
+## Contribuições
+
+O projeto é mantido por uma pessoa e não aceita pull requests por enquanto.
+Veja [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Licença
+
+[MIT](LICENSE)

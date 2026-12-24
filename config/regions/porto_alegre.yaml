@@ -1,0 +1,54 @@
+# Example region: Porto Alegre, RS, Brazil.
+# Only public data sources are listed here. Nothing in this file is personal.
+# Região de exemplo: Porto Alegre (RS). Só fontes públicas.
+
+id: porto_alegre
+name: Porto Alegre, RS, Brazil
+country: BR
+# Approximate bounding box of the municipality: [south, west, north, east]
+bbox: [-30.27, -51.31, -29.93, -51.01]
+
+# Official neighborhood boundaries, used to assign the neighborhood from the
+# coordinates instead of trusting the one written in the listing.
+neighborhoods:
+  source: osm_overpass
+  # OpenStreetMap administrative boundaries (ODbL). admin_level 10 holds the
+  # neighborhoods (bairros) inside the municipality (admin_level 8).
+  area_name: Porto Alegre
+  area_admin_level: 8
+  admin_level: 10
+
+# Flood layers. Distances are measured from each property to each layer.
+flood_layers:
+  observed_2024:
+    name: Flood extent observed on 2024-05-06
+    default_min_distance_m: 350
+  simulation_5_3m:
+    name: Hydrostatic simulation, 5.3 m water level
+    default_min_distance_m: 150
+flood_dataset:
+  name: UFRGS/IPH flood mapping, version 1.4
+  url: https://zenodo.org/records/14617475
+  license: CC BY 4.0
+  # Layer names inside the dataset are filled in when the flood step is built.
+  layers: {observed_2024: null, simulation_5_3m: null}
+
+# Other public datasets used by later steps.
+open_data:
+  itbi_sales:
+    description: Property transfer tax (ITBI) records, used as a real-sale price reference
+    portal: https://dadosabertos.poa.br
+    datastore_resources: {"2025": e46f56f3-ac8a-4513-b155-5d3038a275b2, "2026": b4cf6e78-6cb9-41f7-8ef7-57dc67feda0c}
+  bus_schedules:
+    description: Bus departure times by line (city open data)
+    portal: https://dadosabertos.poa.br
+    datastore_resources: {all: cb96a73e-e18b-4371-95c5-2cf20e359e6c}
+
+# Listing sites with a collector for this region. Sites that refuse automated
+# access are not included: House Hunter does not work around blocks.
+sources: [guarida, auxiliadora, chavesnamao, quintoandar, leindecker, lopes]
+
+attribution:
+  - "Map data © OpenStreetMap contributors, ODbL"
+  - "Flood layers: UFRGS/IPH, CC BY 4.0 (https://zenodo.org/records/14617475)"
+  - "Open data: Prefeitura de Porto Alegre (https://dadosabertos.poa.br)"

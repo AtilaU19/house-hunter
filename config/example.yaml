@@ -1,0 +1,79 @@
+# Example search. Every value here is fictitious.
+# Copy this file to config/local.yaml (ignored by git) and put your own criteria there.
+#
+# Busca de exemplo. Todos os valores são fictícios.
+# Copie para config/local.yaml (ignorado pelo git) e coloque ali os seus critérios.
+
+search:
+  name: Example rental search
+  mode: rent            # rent | buy
+  region: porto_alegre  # file in config/regions/
+
+filters:
+  # rent: rent + condo fee + property tax + fees, per month
+  max_monthly_total: 2500
+  # buy: asking price; the "with parking" ceiling is optional
+  # max_price: 400000
+  # max_price_with_parking: 450000
+  max_condo_fee: null
+  min_bedrooms: 2
+  min_bathrooms: 1
+  min_area_m2: 45
+  # Optional per-bedroom-count overrides, e.g. {1: 35}
+  min_area_m2_by_bedrooms: {}
+  property_types: [apartment]   # apartment | house | studio | penthouse | other
+  require_parking: false
+
+# Places that must be reachable. Coordinates are a public landmark, approximate.
+places:
+  - name: City center (example)
+    lat: -30.0277
+    lon: -51.2276
+    max_straight_km: 2.0      # close enough without transit
+    max_walk_to_stop_m: 750   # or a direct bus line within this walk
+    required: true
+
+# Neighborhood tiers, checked in order. The neighborhood is the official one,
+# computed from the coordinates. A tier with no condition matches everything.
+neighborhoods:
+  tiers:
+    - label: P1
+      neighborhoods: [Cidade Baixa, Menino Deus, Moinhos de Vento]
+    - label: P2
+      near_place: City center (example)
+      max_km: 3.0
+    - label: P3
+  excluded: [Arquipélago]
+
+flood:
+  enabled: true
+  # Minimum distance, in meters, per flood layer of the region.
+  min_distance_m:
+    observed_2024: 350
+    simulation_5_3m: 150
+
+scoring:
+  # Points per criterion; must add up to 100.
+  weights:
+    budget: 25
+    neighborhood: 25
+    access: 20
+    price_per_m2: 15
+    parking: 5
+    extra_bathroom: 5
+    elevator_or_low_floor: 5
+
+dedup:
+  max_per_building: 2
+
+sources: [guarida, auxiliadora, chavesnamao]
+
+http:
+  delay_seconds: 5            # pause between requests to the same site (minimum 2)
+  max_requests_per_site: 200  # per run
+  contact: ""                 # optional URL or e-mail sent in the User-Agent
+
+output:
+  google_sheet_id: null       # set it only in config/local.yaml
+  credentials_env: GOOGLE_APPLICATION_CREDENTIALS  # env var holding the key file path
+  xlsx_path: data/output.xlsx
