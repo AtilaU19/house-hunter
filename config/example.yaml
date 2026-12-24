@@ -16,8 +16,8 @@ filters:
   # max_price: 400000
   # max_price_with_parking: 450000
   max_condo_fee: null
-  min_bedrooms: 2
-  min_bathrooms: 1
+  min_bedrooms: 2       # default 1 when omitted
+  min_bathrooms: 1      # default 1 when omitted
   min_area_m2: 45
   # Optional per-bedroom-count overrides, e.g. {1: 35}
   min_area_m2_by_bedrooms: {}
@@ -68,11 +68,13 @@ dedup:
 
 sources: [guarida, auxiliadora, chavesnamao]
 
+# Used from stage 1 (HTTP client) on.
 http:
   delay_seconds: 5            # pause between requests to the same site (minimum 2)
   max_requests_per_site: 200  # per run
   contact: ""                 # optional URL or e-mail sent in the User-Agent
 
+# Used from stage 7 (sheet output) on.
 output:
   google_sheet_id: null       # set it only in config/local.yaml
   credentials_env: GOOGLE_APPLICATION_CREDENTIALS  # env var holding the key file path

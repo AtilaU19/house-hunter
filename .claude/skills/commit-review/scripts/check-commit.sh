@@ -7,14 +7,17 @@
 # and forbidden paths, and checks author e-mails (the repository is public).
 #
 # Usage: check-commit.sh [<commit> | <base>..<head>]
-#   default: commits not yet on the upstream branch, or HEAD when there is none.
+#   default: commits not yet on the upstream branch; without an upstream, the
+#   whole history (nothing has been published yet).
 # Env:
 #   HH_PYTHON          Python with ruff and pytest (default: <repo>/.venv/bin/python)
 #   HH_REVIEW_DENYLIST extra regexes, one per line, for personal terms that must
 #                      never be published (default: <repo>/.git/info/review-denylist,
 #                      which is local and never committed)
 # Exit: 0 when every check passes, 1 otherwise. Matches are reported as
-# file:line and pattern name only, never the matched text.
+# commit file:line and pattern name only, never the matched text.
+# Every commit of the range is scanned, so a secret added in one commit and
+# removed in a later one is still caught. Requires bash 4+ and git 2.5+.
 set -euo pipefail
 
 REPO="$(git rev-parse --show-toplevel)"
@@ -29,14 +32,17 @@ if [[ ! -x "$PY" ]]; then
 fi
 
 target="${1:-}"
+whole_history=0
 if [[ -z "$target" ]]; then
   if upstream="$(git rev-parse --abbrev-ref --symbolic-full-name '@{upstream}' 2>/dev/null)"; then
     target="$upstream..HEAD"
   else
-    target="HEAD"
+    target="HEAD"; whole_history=1 # nothing published yet: check every commit
   fi
 fi
-if [[ "$target" == *..* ]]; then
+if ((whole_history)); then
+  head="$(git rev-parse --verify "HEAD^{commit}")"; base="$EMPTY_TREE"; log_range="$head"
+elif [[ "$target" == *..* ]]; then
   base="$(git rev-parse --verify "${target%%..*}^{commit}")"
   head="$(git rev-parse --verify "${target##*..}^{commit}")"
   log_range="$base..$head"
@@ -68,8 +74,9 @@ run() { # name, command...
   if (cd "$tmp/wt" && PYTHONPATH="$tmp/wt/src" "$@") >"$tmp/out" 2>&1; then pass "$name"
   else fail "$name"; tail -n 25 "$tmp/out" | sed 's/^/      /'; fi
 }
-origin="$(cd "$tmp/wt" && PYTHONPATH="$tmp/wt/src" "$PY" -c 'import househunter; print(househunter.__file__)')"
-if [[ "$origin" == "$tmp/wt/"* ]]; then pass "package imported from the clean checkout"
+if ! origin="$(cd "$tmp/wt" && PYTHONPATH="$tmp/wt/src" "$PY" -c 'import househunter; print(househunter.__file__)' 2>&1)"; then
+  fail "package does not import from the clean checkout: $origin"
+elif [[ "$origin" == "$tmp/wt/"* ]]; then pass "package imported from the clean checkout"
 else fail "package imported from $origin instead of the clean checkout"; fi
 run "ruff check" "$PY" -m ruff check --no-cache .
 run "ruff format --check" "$PY" -m ruff format --check --no-cache .
@@ -78,12 +85,11 @@ run "example config validates" "$PY" -m househunter --config config/example.yaml
 
 # --- forbidden paths tracked at the head -----------------------------------
 forbidden="$(git ls-tree -r --name-only "$head" | grep -E \
-  '^config/local|(^|/)data/|(^|/)\.env($|\.)|(^|/)secrets/|service-account.*\.json$|credentials.*\.json$|\.(pem|key)$' || true)"
+  '^config/local|^data/|(^|/)\.env$|(^|/)\.env\.(local|prod|production|dev|development)$|(^|/)secrets/|service-account.*\.json$|credentials.*\.json$|\.(pem|key)$' || true)"
 if [[ -z "$forbidden" ]]; then pass "no forbidden paths tracked"
 else fail "forbidden paths tracked:"; sed 's/^/      /' <<<"$forbidden"; fi
 
-# --- content scan of the files changed in the range ------------------------
-mapfile -t changed < <(git diff --name-only --diff-filter=d "$base" "$head")
+# --- content scan, commit by commit ----------------------------------------
 declare -A patterns=(
   [private-key]='-----BEGIN [A-Z ]*PRIVATE KEY-----'
   [google-service-account]='"private_key(_id)?"[[:space:]]*:'
@@ -96,26 +102,37 @@ declare -A patterns=(
 )
 if [[ -f "$DENYLIST" ]]; then
   n=0
-  while IFS= read -r re; do
+  while IFS= read -r re || [[ -n "$re" ]]; do # also reads a last line without newline
+    re="${re%$'\r'}"
     [[ -z "$re" || "$re" == \#* ]] && continue
     n=$((n + 1)); patterns[denylist-$n]="$re"
   done <"$DENYLIST"
 fi
-hits=""
-if ((${#changed[@]})); then
+if ! git rev-list --reverse "$log_range" >"$tmp/commits"; then
+  echo "Error: cannot list the commits of $target" >&2; exit 1
+fi
+hits=""; scanned=0
+while IFS= read -r commit; do
+  if ! git diff-tree --no-commit-id --name-only -r --root --diff-filter=d "$commit" >"$tmp/files"; then
+    echo "Error: cannot list the files of $commit" >&2; exit 1
+  fi
+  mapfile -t files <"$tmp/files"
+  ((${#files[@]})) || continue
+  scanned=$((scanned + ${#files[@]}))
+  short="$(git rev-parse --short "$commit")"
   for name in "${!patterns[@]}"; do
-    found="$(git grep -n -I -i -E -e "${patterns[$name]}" "$head" -- "${changed[@]}" 2>/dev/null \
+    found="$(git grep -n -I -i -E -e "${patterns[$name]}" "$commit" -- "${files[@]}" 2>/dev/null \
       | { if [[ "$name" == email ]]; then
             grep -viE 'users\.noreply\.github\.com|@example\.(com|org|net)|noreply@' || true
           else cat; fi; } \
       | cut -d: -f2,3 || true)"
-    [[ -n "$found" ]] && hits+="$(sed "s/^/      [$name] /" <<<"$found")"$'\n'
+    [[ -n "$found" ]] && hits+="$(sed "s/^/      [$name] $short /" <<<"$found")"$'\n'
   done
-fi
+done <"$tmp/commits"
 if [[ -z "$hits" ]]; then
-  pass "no secrets or personal data in ${#changed[@]} changed file(s)$([[ -f "$DENYLIST" ]] && echo ' (denylist applied)')"
+  pass "no secrets or personal data in $scanned file version(s) across the range$([[ -f "$DENYLIST" ]] && echo ' (denylist applied)')"
 else
-  fail "possible secrets or personal data (values not shown):"; printf '%s' "$hits"
+  fail "possible secrets or personal data (values not shown):"; printf '%s' "$(sort -u <<<"$hits")"$'\n'
 fi
 
 # --- author and committer e-mails ------------------------------------------

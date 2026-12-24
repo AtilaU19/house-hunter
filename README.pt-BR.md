@@ -13,7 +13,10 @@ Google com mapa interativo.
 > configuração e a validação dele. As etapas estão sendo construídas uma a uma
 > (veja o [Roteiro](#roteiro)).
 
-## Princípios
+## Princípios de desenho
+
+Cada etapa está sendo construída com estas regras. O aviso de situação acima
+diz quais etapas já existem.
 
 - **Nenhum dado inventado.** O que o anúncio não informa fica `N/I` ou
   `A confirmar`, nunca é suposto.
@@ -53,11 +56,12 @@ cp config/example.yaml config/local.yaml   # edite com os seus critérios
   bairros oficiais, camadas de enchente, dados abertos, sites suportados).
   Porto Alegre vem como região de exemplo.
 
+As chaves da configuração estão em inglês, como o código.
+
 A busca define a modalidade (`rent` para aluguel ou `buy` para compra), os
 filtros obrigatórios, os locais que precisam ficar acessíveis, as faixas de
 prioridade de bairro, as distâncias mínimas da enchente, os pesos do score
-(somando 100) e os sites a consultar. As chaves do arquivo estão em inglês,
-como o código.
+(somando 100) e os sites a consultar.
 
 O ID da planilha do Google vai só em `config/local.yaml`. O arquivo da chave da
 conta de serviço fica fora do repositório; o caminho dele é lido da variável de

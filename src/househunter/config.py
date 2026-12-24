@@ -6,6 +6,9 @@ fixed in a single pass.
 
 from __future__ import annotations
 
+import math
+import re
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -35,6 +38,7 @@ SCORE_CRITERIA = {
     ),
 }
 MIN_DELAY_SECONDS = 2.0
+REGION_ID = re.compile(r"^[a-z0-9_]+$")
 
 
 class ConfigError(ValueError):
@@ -131,29 +135,41 @@ class Config:
     path: Path
 
 
-def _read_yaml(path: Path, problems: list[str]) -> dict[str, Any]:
+def _read_yaml(path: Path, problems: list[str]) -> dict[str, Any] | None:
+    """Return the top-level mapping, {} for an empty document, None when unreadable."""
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         problems.append(f"file not found: {path}")
-        return {}
+        return None
+    except UnicodeDecodeError:
+        problems.append(f"{path}: not UTF-8 text")
+        return None
+    except OSError as exc:
+        problems.append(f"cannot read {path}: {exc.strerror or exc}")
+        return None
     except yaml.YAMLError as exc:
         problems.append(f"{path}: not valid YAML ({exc})")
-        return {}
+        return None
     if data is None:
         return {}
     if not isinstance(data, dict):
         problems.append(f"{path}: the top level must be a mapping")
-        return {}
+        return None
     return data
 
 
-def _section(data: dict[str, Any], key: str, problems: list[str]) -> dict[str, Any]:
-    value = data.get(key) or {}
+def _mapping(value: Any, where: str, problems: list[str]) -> dict[Any, Any]:
+    if value is None:
+        return {}
     if not isinstance(value, dict):
-        problems.append(f"'{key}' must be a mapping")
+        problems.append(f"'{where}' must be a mapping")
         return {}
     return value
+
+
+def _section(data: dict[str, Any], key: str, problems: list[str]) -> dict[str, Any]:
+    return _mapping(data.get(key), key, problems)
 
 
 def _number(
@@ -163,17 +179,46 @@ def _number(
     *,
     positive: bool = False,
     minimum: float | None = None,
+    integer: bool = False,
+    required: bool = False,
 ) -> float | None:
+    """Validate a number. None means absent and is accepted unless required."""
     if value is None:
+        if required:
+            problems.append(f"{where} is required")
         return None
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         problems.append(f"{where} must be a number, got {value!r}")
         return None
+    if not math.isfinite(value):
+        problems.append(f"{where} must be a finite number, got {value}")
+        return None
+    if integer and value != int(value):
+        problems.append(f"{where} must be a whole number, got {value}")
+        return None
     if positive and value <= 0:
         problems.append(f"{where} must be greater than zero, got {value}")
     if minimum is not None and value < minimum:
-        problems.append(f"{where} must be at least {minimum}, got {value}")
+        problems.append(f"{where} must be at least {minimum:g}, got {value}")
     return float(value)
+
+
+def _bool(value: Any, where: str, problems: list[str], default: bool) -> bool:
+    if value is None:
+        return default
+    if not isinstance(value, bool):
+        problems.append(f"{where} must be true or false, got {value!r}")
+        return default
+    return value
+
+
+def _text(value: Any, where: str, problems: list[str]) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        problems.append(f"{where} must be text, got {value!r}")
+        return None
+    return value.strip() or None
 
 
 def _names(value: Any, where: str, problems: list[str]) -> tuple[str, ...]:
@@ -182,69 +227,106 @@ def _names(value: Any, where: str, problems: list[str]) -> tuple[str, ...]:
     if not isinstance(value, list) or not all(isinstance(v, str) and v.strip() for v in value):
         problems.append(f"{where} must be a list of names")
         return ()
-    return tuple(v.strip() for v in value)
+    names = tuple(v.strip() for v in value)
+    seen: set[str] = set()
+    for name in names:
+        if _key(name) in seen:
+            problems.append(f"{where}: '{name}' is listed more than once")
+        seen.add(_key(name))
+    return names
+
+
+def _key(name: str) -> str:
+    """Comparison key for names: accents, case and spacing do not matter."""
+    plain = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode()
+    return " ".join(plain.casefold().split())
 
 
 def load_region(path: Path, problems: list[str]) -> Region | None:
     data = _read_yaml(path, problems)
-    if not data:
+    if data is None:
         return None
     where = path.name
+    if not data:
+        problems.append(f"{where}: the region file is empty")
+        return None
     layers: dict[str, FloodLayer] = {}
-    for layer_id, spec in (data.get("flood_layers") or {}).items():
-        spec = spec or {}
+    for layer_id, spec in _mapping(
+        data.get("flood_layers"), f"{where}: flood_layers", problems
+    ).items():
+        spec = _mapping(spec, f"{where}: flood_layers.{layer_id}", problems)
         dist = _number(
-            spec.get("default_min_distance_m", 0),
+            spec.get("default_min_distance_m"),
             f"{where}: flood_layers.{layer_id}.default_min_distance_m",
             problems,
             minimum=0,
+            required=True,
         )
-        layers[layer_id] = FloodLayer(layer_id, str(spec.get("name") or layer_id), dist or 0.0)
+        name = _text(spec.get("name"), f"{where}: flood_layers.{layer_id}.name", problems)
+        layers[str(layer_id)] = FloodLayer(str(layer_id), name or str(layer_id), dist or 0.0)
     bbox = data.get("bbox")
     if (
         not isinstance(bbox, list)
         or len(bbox) != 4
-        or not all(isinstance(v, (int, float)) for v in bbox)
+        or not all(
+            isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+            for v in bbox
+        )
     ):
         problems.append(f"{where}: bbox must be [south, west, north, east]")
         bbox = [0, 0, 0, 0]
     elif not (bbox[0] < bbox[2] and bbox[1] < bbox[3]):
         problems.append(f"{where}: bbox must be ordered as [south, west, north, east]")
-    for key in ("id", "name"):
-        if not data.get(key):
-            problems.append(f"{where}: '{key}' is required")
-    if data.get("id") and data["id"] != path.stem:
-        problems.append(f"{where}: id '{data['id']}' must match the file name '{path.stem}'")
+    region_id = _text(data.get("id"), f"{where}: id", problems)
+    name = _text(data.get("name"), f"{where}: name", problems)
+    if not region_id:
+        problems.append(f"{where}: 'id' is required")
+    elif region_id != path.stem:
+        problems.append(f"{where}: id '{region_id}' must match the file name '{path.stem}'")
+    if not name:
+        problems.append(f"{where}: 'name' is required")
     return Region(
-        id=str(data.get("id", path.stem)),
-        name=str(data.get("name", "")),
-        country=str(data.get("country", "")),
+        id=region_id or path.stem,
+        name=name or "",
+        country=_text(data.get("country"), f"{where}: country", problems) or "",
         bbox=tuple(float(v) for v in bbox),
-        neighborhoods=dict(data.get("neighborhoods") or {}),
+        neighborhoods=_mapping(data.get("neighborhoods"), f"{where}: neighborhoods", problems),
         flood_layers=layers,
-        flood_dataset=dict(data.get("flood_dataset") or {}),
-        open_data=dict(data.get("open_data") or {}),
+        flood_dataset=_mapping(data.get("flood_dataset"), f"{where}: flood_dataset", problems),
+        open_data=_mapping(data.get("open_data"), f"{where}: open_data", problems),
         sources=_names(data.get("sources"), f"{where}: sources", problems),
         attribution=_names(data.get("attribution"), f"{where}: attribution", problems),
     )
 
 
-def _filters(data: dict[str, Any], mode: str, problems: list[str]) -> Filters:
+def _count(section: dict[str, Any], key: str, where: str, default: int, problems: list[str]) -> int:
+    """A whole number >= 0 that takes a default only when the key is absent."""
+    if key not in section:
+        return default
+    value = _number(section[key], where, problems, minimum=0, integer=True, required=True)
+    return default if value is None else int(value)
+
+
+def _filters(data: dict[str, Any], mode: str | None, problems: list[str]) -> Filters:
     f = _section(data, "filters", problems)
     num = lambda k, **kw: _number(f.get(k), f"filters.{k}", problems, **kw)  # noqa: E731
     by_bedrooms: dict[int, float] = {}
-    raw = f.get("min_area_m2_by_bedrooms") or {}
-    if not isinstance(raw, dict):
-        problems.append("filters.min_area_m2_by_bedrooms must be a mapping like {1: 35}")
+    raw = _mapping(f.get("min_area_m2_by_bedrooms"), "filters.min_area_m2_by_bedrooms", problems)
+    for k, v in raw.items():
+        if not isinstance(k, int) or isinstance(k, bool) or k < 0:
+            problems.append(f"filters.min_area_m2_by_bedrooms: key {k!r} must be a count")
+            continue
+        value = _number(
+            v, f"filters.min_area_m2_by_bedrooms.{k}", problems, positive=True, required=True
+        )
+        if value is not None:
+            by_bedrooms[k] = value
+    if "property_types" in f:
+        types = _names(f["property_types"], "filters.property_types", problems)
+        if not types and f["property_types"] is not None:
+            problems.append("filters.property_types must not be empty")
     else:
-        for k, v in raw.items():
-            if not isinstance(k, int) or isinstance(k, bool) or k < 0:
-                problems.append(f"filters.min_area_m2_by_bedrooms: key {k!r} must be a count")
-                continue
-            value = _number(v, f"filters.min_area_m2_by_bedrooms.{k}", problems, positive=True)
-            if value is not None:
-                by_bedrooms[k] = value
-    types = _names(f.get("property_types", ["apartment"]), "filters.property_types", problems)
+        types = ("apartment",)
     for t in types:
         if t not in PROPERTY_TYPES:
             problems.append(
@@ -255,12 +337,14 @@ def _filters(data: dict[str, Any], mode: str, problems: list[str]) -> Filters:
         max_price=num("max_price", positive=True),
         max_price_with_parking=num("max_price_with_parking", positive=True),
         max_condo_fee=num("max_condo_fee", minimum=0),
-        min_bedrooms=int(num("min_bedrooms", minimum=0) or 0) if "min_bedrooms" in f else 1,
-        min_bathrooms=int(num("min_bathrooms", minimum=0) or 0) if "min_bathrooms" in f else 1,
+        min_bedrooms=_count(f, "min_bedrooms", "filters.min_bedrooms", 1, problems),
+        min_bathrooms=_count(f, "min_bathrooms", "filters.min_bathrooms", 1, problems),
         min_area_m2=num("min_area_m2", positive=True),
         min_area_m2_by_bedrooms=by_bedrooms,
         property_types=types or ("apartment",),
-        require_parking=bool(f.get("require_parking", False)),
+        require_parking=_bool(
+            f.get("require_parking"), "filters.require_parking", problems, default=False
+        ),
     )
     if mode == "rent" and filters.max_monthly_total is None:
         problems.append("filters.max_monthly_total is required when search.mode is 'rent'")
@@ -284,17 +368,19 @@ def _places(data: dict[str, Any], region: Region | None, problems: list[str]) ->
     seen: set[str] = set()
     for i, p in enumerate(raw):
         where = f"places[{i}]"
-        if not isinstance(p, dict) or not p.get("name"):
+        if not isinstance(p, dict):
             problems.append(f"{where} needs at least a name, lat and lon")
             continue
-        name = str(p["name"]).strip()
-        if name in seen:
+        name = _text(p.get("name"), f"{where}.name", problems)
+        if not name:
+            problems.append(f"{where} needs at least a name, lat and lon")
+            continue
+        if _key(name) in seen:
             problems.append(f"{where}: duplicate place name '{name}'")
-        seen.add(name)
-        lat = _number(p.get("lat"), f"{where}.lat", problems)
-        lon = _number(p.get("lon"), f"{where}.lon", problems)
+        seen.add(_key(name))
+        lat = _number(p.get("lat"), f"{where}.lat", problems, required=True)
+        lon = _number(p.get("lon"), f"{where}.lon", problems, required=True)
         if lat is None or lon is None:
-            problems.append(f"{where}: lat and lon are required")
             continue
         if not (-90 <= lat <= 90 and -180 <= lon <= 180):
             problems.append(f"{where}: lat/lon out of range")
@@ -316,7 +402,7 @@ def _places(data: dict[str, Any], region: Region | None, problems: list[str]) ->
                     problems,
                     positive=True,
                 ),
-                required=bool(p.get("required", True)),
+                required=_bool(p.get("required"), f"{where}.required", problems, default=True),
             )
         )
     return tuple(out)
@@ -326,42 +412,48 @@ def _tiers(
     data: dict[str, Any], places: tuple[Place, ...], problems: list[str]
 ) -> tuple[tuple[Tier, ...], tuple[str, ...]]:
     n = _section(data, "neighborhoods", problems)
-    raw = n.get("tiers") or []
+    raw = n.get("tiers")
     if not isinstance(raw, list) or not raw:
         problems.append("neighborhoods.tiers must be a non-empty list")
         raw = []
-    place_names = {p.name for p in places}
+    place_names = {_key(p.name): p.name for p in places}
     tiers: list[Tier] = []
     owner: dict[str, str] = {}
     for i, t in enumerate(raw):
         where = f"neighborhoods.tiers[{i}]"
-        if not isinstance(t, dict) or not t.get("label"):
+        label = _text(t.get("label"), f"{where}.label", problems) if isinstance(t, dict) else None
+        if not label:
             problems.append(f"{where} needs a label")
             continue
-        label = str(t["label"])
         if any(x.label == label for x in tiers):
             problems.append(f"{where}: duplicate label '{label}'")
         names = _names(t.get("neighborhoods"), f"{where}.neighborhoods", problems)
-        near = t.get("near_place")
+        near = _text(t.get("near_place"), f"{where}.near_place", problems)
         max_km = _number(t.get("max_km"), f"{where}.max_km", problems, positive=True)
         if names and near:
             problems.append(f"{where}: use either 'neighborhoods' or 'near_place', not both")
         if near is not None:
-            if near not in place_names:
+            if _key(near) not in place_names:
                 problems.append(f"{where}: near_place '{near}' is not one of the places")
+            else:
+                near = place_names[_key(near)]
             if max_km is None:
                 problems.append(f"{where}: near_place needs max_km")
         elif max_km is not None:
             problems.append(f"{where}: max_km only makes sense with near_place")
         for name in names:
-            if name in owner:
-                problems.append(f"neighborhood '{name}' is in tiers '{owner[name]}' and '{label}'")
-            owner[name] = label
+            if _key(name) in owner and owner[_key(name)] != label:
+                problems.append(
+                    f"neighborhood '{name}' is in tiers '{owner[_key(name)]}' and '{label}'"
+                )
+            owner[_key(name)] = label
         tiers.append(Tier(label, names, near, max_km))
     excluded = _names(n.get("excluded"), "neighborhoods.excluded", problems)
     for name in excluded:
-        if name in owner:
-            problems.append(f"neighborhood '{name}' is both excluded and in tier '{owner[name]}'")
+        if _key(name) in owner:
+            problems.append(
+                f"neighborhood '{name}' is both excluded and in tier '{owner[_key(name)]}'"
+            )
     return tuple(tiers), excluded
 
 
@@ -370,17 +462,26 @@ def load_config(path: str | Path, regions_dir: str | Path | None = None) -> Conf
     path = Path(path)
     problems: list[str] = []
     data = _read_yaml(path, problems)
-    if problems:
+    if data is None:
         raise ConfigError(problems)
 
     search = _section(data, "search", problems)
     mode = search.get("mode")
-    if mode not in MODES:
+    if not isinstance(mode, str) or mode not in MODES:
         problems.append(f"search.mode must be one of {', '.join(MODES)}, got {mode!r}")
+        mode = None
+    search_name = _text(search.get("name"), "search.name", problems)
+    if not search_name:
+        problems.append("search.name is required")
     region = None
-    region_id = search.get("region")
+    region_id = _text(search.get("region"), "search.region", problems)
     if not region_id:
         problems.append("search.region is required (a file name in config/regions/)")
+    elif not REGION_ID.match(region_id):
+        problems.append(
+            f"search.region must be a region file name (lowercase letters, digits, _), "
+            f"got {region_id!r}"
+        )
     else:
         rdir = Path(regions_dir) if regions_dir else path.parent / "regions"
         region = load_region(rdir / f"{region_id}.yaml", problems)
@@ -390,43 +491,46 @@ def load_config(path: str | Path, regions_dir: str | Path | None = None) -> Conf
     tiers, excluded = _tiers(data, places, problems)
 
     flood = _section(data, "flood", problems)
-    flood_enabled = bool(flood.get("enabled", True))
+    flood_enabled = _bool(flood.get("enabled"), "flood.enabled", problems, default=True)
+    overrides = _mapping(flood.get("min_distance_m"), "flood.min_distance_m", problems)
     flood_min: dict[str, float] = {}
     if region is not None:
         flood_min = {k: v.default_min_distance_m for k, v in region.flood_layers.items()}
-        for k, v in (flood.get("min_distance_m") or {}).items():
+        for k, v in overrides.items():
             if k not in region.flood_layers:
                 problems.append(f"flood.min_distance_m: '{k}' is not a flood layer of {region.id}")
                 continue
-            value = _number(v, f"flood.min_distance_m.{k}", problems, minimum=0)
+            value = _number(v, f"flood.min_distance_m.{k}", problems, minimum=0, required=True)
             if value is not None:
                 flood_min[k] = value
         if flood_enabled and not region.flood_layers:
             problems.append(f"flood.enabled is true but region {region.id} has no flood layers")
 
     weights: dict[str, float] = {}
-    raw_w = _section(_section(data, "scoring", problems), "weights", problems)
-    allowed = SCORE_CRITERIA.get(mode, ())
+    raw_w = _mapping(
+        _section(data, "scoring", problems).get("weights"), "scoring.weights", problems
+    )
+    allowed = SCORE_CRITERIA.get(mode, ()) if mode else ()
     for k, v in raw_w.items():
         if allowed and k not in allowed:
             problems.append(
                 f"scoring.weights: '{k}' is not a {mode} criterion ({', '.join(allowed)})"
             )
             continue
-        value = _number(v, f"scoring.weights.{k}", problems, minimum=0)
+        value = _number(v, f"scoring.weights.{k}", problems, minimum=0, required=True)
         if value is not None:
             weights[k] = value
-    if not weights:
+    if not raw_w:
         problems.append("scoring.weights is required")
-    elif abs(sum(weights.values()) - 100) > 1e-9:
+    elif weights and len(weights) == len(raw_w) and abs(sum(weights.values()) - 100) > 1e-9:
         problems.append(
             f"scoring.weights must add up to 100, they add up to {sum(weights.values()):g}"
         )
 
     dedup = _section(data, "dedup", problems)
-    max_per_building = _number(
-        dedup.get("max_per_building", 2), "dedup.max_per_building", problems, minimum=1
-    )
+    max_per_building = _count(dedup, "max_per_building", "dedup.max_per_building", 2, problems)
+    if max_per_building < 1:
+        problems.append("dedup.max_per_building must be at least 1")
 
     sources = _names(data.get("sources"), "sources", problems)
     if not sources:
@@ -434,38 +538,36 @@ def load_config(path: str | Path, regions_dir: str | Path | None = None) -> Conf
     if region is not None:
         for s in sources:
             if s not in region.sources:
-                problems.append(f"source '{s}' has no collector for region {region.id}")
+                problems.append(f"source '{s}' is not available for region {region.id}")
 
     h = _section(data, "http", problems)
+    delay = _number(
+        h.get("delay_seconds", 5.0),
+        "http.delay_seconds",
+        problems,
+        minimum=MIN_DELAY_SECONDS,
+        required=True,
+    )
+    cap = _count(h, "max_requests_per_site", "http.max_requests_per_site", 200, problems)
+    if cap < 1:
+        problems.append("http.max_requests_per_site must be at least 1")
     http = Http(
-        delay_seconds=_number(
-            h.get("delay_seconds", 5), "http.delay_seconds", problems, minimum=MIN_DELAY_SECONDS
-        )
-        or MIN_DELAY_SECONDS,
-        max_requests_per_site=int(
-            _number(
-                h.get("max_requests_per_site", 200),
-                "http.max_requests_per_site",
-                problems,
-                minimum=1,
-            )
-            or 1
-        ),
-        contact=str(h.get("contact") or ""),
+        delay_seconds=delay or MIN_DELAY_SECONDS,
+        max_requests_per_site=max(cap, 1),
+        contact=_text(h.get("contact"), "http.contact", problems) or "",
     )
     o = _section(data, "output", problems)
     output = Output(
-        google_sheet_id=(str(o["google_sheet_id"]) if o.get("google_sheet_id") else None),
-        credentials_env=str(o.get("credentials_env") or "GOOGLE_APPLICATION_CREDENTIALS"),
-        xlsx_path=str(o.get("xlsx_path") or "data/output.xlsx"),
+        google_sheet_id=_text(o.get("google_sheet_id"), "output.google_sheet_id", problems),
+        credentials_env=_text(o.get("credentials_env"), "output.credentials_env", problems)
+        or "GOOGLE_APPLICATION_CREDENTIALS",
+        xlsx_path=_text(o.get("xlsx_path"), "output.xlsx_path", problems) or "data/output.xlsx",
     )
-    if not search.get("name"):
-        problems.append("search.name is required")
 
     if problems:
         raise ConfigError(problems)
     return Config(
-        name=str(search["name"]),
+        name=search_name,
         mode=mode,
         region=region,
         filters=filters,
@@ -475,7 +577,7 @@ def load_config(path: str | Path, regions_dir: str | Path | None = None) -> Conf
         flood_enabled=flood_enabled,
         flood_min_distance_m=flood_min,
         weights=weights,
-        max_per_building=int(max_per_building or 2),
+        max_per_building=max_per_building,
         sources=sources,
         http=http,
         output=output,

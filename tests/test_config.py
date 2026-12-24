@@ -46,7 +46,7 @@ def test_example_config_carries_no_personal_output():
 
 def test_local_config_and_data_are_git_ignored():
     ignored = (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
-    for entry in ("config/local.yaml", "data/", ".env", "*service-account*.json"):
+    for entry in ("config/local.yaml", "/data/", ".env", "*service-account*.json"):
         assert entry in ignored
 
 
@@ -169,3 +169,112 @@ def test_cli_reports_invalid_config(tmp_path, capsys):
 def test_cli_planned_step_is_explicit(capsys):
     assert main(["--config", str(EXAMPLE), "collect"]) == 2
     assert "planned for stage 2" in capsys.readouterr().err
+
+
+# --- regressions found by the first review -------------------------------
+
+
+def region_copy(tmp_path: Path, mutate=None, raw: str | None = None) -> Path:
+    """A private copy of the regions folder, optionally with a modified region."""
+    rdir = tmp_path / "regions"
+    rdir.mkdir()
+    data = yaml.safe_load((REGIONS / "porto_alegre.yaml").read_text(encoding="utf-8"))
+    if mutate:
+        mutate(data)
+    text = raw if raw is not None else yaml.safe_dump(data, allow_unicode=True)
+    (rdir / "porto_alegre.yaml").write_text(text, encoding="utf-8")
+    return rdir
+
+
+def region_problems(tmp_path: Path, mutate=None, raw: str | None = None) -> str:
+    rdir = region_copy(tmp_path, mutate, raw)
+    path = tmp_path / "search.yaml"
+    path.write_text(EXAMPLE.read_text(encoding="utf-8"), encoding="utf-8")
+    with pytest.raises(ConfigError) as exc:
+        load_config(path, regions_dir=rdir)
+    return "\n".join(exc.value.problems)
+
+
+@pytest.mark.parametrize(
+    "mutate, expected",
+    [
+        (lambda d: d["search"].update(mode=["rent"]), "search.mode must be one of"),
+        (lambda d: d["search"].update(mode={"a": 1}), "search.mode must be one of"),
+        (
+            lambda d: d["flood"].update(min_distance_m=350),
+            "'flood.min_distance_m' must be a mapping",
+        ),
+        (
+            lambda d: d["neighborhoods"]["tiers"][1].update(near_place=["x"]),
+            "near_place must be text",
+        ),
+        (lambda d: d["filters"].update(require_parking="no"), "require_parking must be true or"),
+        (lambda d: d["flood"].update(enabled="false"), "flood.enabled must be true or false"),
+        (lambda d: d["places"][0].update(required="false"), "required must be true or false"),
+        (lambda d: d["filters"].update(min_bedrooms=None), "filters.min_bedrooms is required"),
+        (lambda d: d["filters"].update(min_bedrooms=2.7), "min_bedrooms must be a whole number"),
+        (lambda d: d["filters"].update(property_types=[]), "property_types must not be empty"),
+        (lambda d: d["scoring"]["weights"].update(budget=None), "weights.budget is required"),
+        (lambda d: d["dedup"].update(max_per_building=2.5), "must be a whole number"),
+        (lambda d: d.update(sources=["guarida", "guarida"]), "'guarida' is listed more than once"),
+        (lambda d: d["search"].update(region="../outside"), "must be a region file name"),
+        (lambda d: d["http"].update(max_requests_per_site=float("inf")), "must be a finite number"),
+        (lambda d: d["http"].update(delay_seconds=float("nan")), "must be a finite number"),
+        (lambda d: d["scoring"]["weights"].update(budget=float("nan")), "must be a finite number"),
+        (lambda d: d["filters"].update(min_bedrooms=float("inf")), "must be a finite number"),
+        (
+            lambda d: d["neighborhoods"].update(excluded=["menino deus"]),
+            "'menino deus' is both excluded",
+        ),
+    ],
+)
+def test_bad_values_are_reported_not_crashed(tmp_path, mutate, expected):
+    d = example()
+    mutate(d)
+    assert expected in problems(d, tmp_path)
+
+
+def test_null_weight_does_not_produce_a_misleading_sum(tmp_path):
+    d = example()
+    d["scoring"]["weights"]["budget"] = None
+    assert "add up to" not in problems(d, tmp_path)
+
+
+@pytest.mark.parametrize(
+    "mutate, raw, expected",
+    [
+        (None, "", "the region file is empty"),
+        (lambda r: r.update(open_data=["x"]), None, "open_data' must be a mapping"),
+        (lambda r: r.update(neighborhoods=["a"]), None, "neighborhoods' must be a mapping"),
+        (
+            lambda r: r.update(flood_layers=["observed_2024"]),
+            None,
+            "flood_layers' must be a mapping",
+        ),
+        (
+            lambda r: r["flood_layers"].update(observed_2024=350),
+            None,
+            "flood_layers.observed_2024' must be a mapping",
+        ),
+    ],
+)
+def test_bad_region_files_are_reported_not_crashed(tmp_path, mutate, raw, expected):
+    assert expected in region_problems(tmp_path, mutate, raw)
+
+
+def test_unreadable_config_files_are_reported(tmp_path):
+    bad = tmp_path / "bad.yaml"
+    bad.write_bytes(b"search:\n  name: \xff\xfe\n")
+    for target, expected in ((tmp_path, "cannot read"), (bad, "not UTF-8 text")):
+        with pytest.raises(ConfigError) as exc:
+            load_config(target, regions_dir=REGIONS)
+        assert expected in "\n".join(exc.value.problems)
+
+
+def test_cli_reports_empty_region_without_traceback(tmp_path, capsys):
+    rdir = region_copy(tmp_path, raw="")
+    path = tmp_path / "search.yaml"
+    path.write_text(EXAMPLE.read_text(encoding="utf-8"), encoding="utf-8")
+    assert rdir == path.parent / "regions"
+    assert main(["--config", str(path), "check-config"]) == 1
+    assert "the region file is empty" in capsys.readouterr().err

@@ -13,12 +13,13 @@ config/local.yaml
 config/local.*.yaml
 config/*.local.yaml
 
-# Collected data, caches, downloaded layers, outputs
-data/
+# Collected data, caches, downloaded layers, outputs (top-level folder only)
+/data/
 
 # Secrets: keep keys outside the repository (e.g. in a password manager)
 .env
 .env.*
+!.env.example
 secrets/
 *service-account*.json
 *credentials*.json

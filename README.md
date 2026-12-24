@@ -12,7 +12,10 @@ each property, and keep everything in a Google Sheet with an interactive map.
 > exist so far. The pipeline steps are being built one at a time (see
 > [Roadmap](#roadmap)).
 
-## Principles
+## Design principles
+
+Every step is being built to these rules. The status note above says which
+steps exist today.
 
 - **No invented data.** Whatever a listing does not state is recorded as
   `N/I` (not informed) or `To confirm`, never guessed.
@@ -50,6 +53,8 @@ cp config/example.yaml config/local.yaml   # edit it with your own criteria
 - `config/regions/<region>.yaml`: public data for a region (bounding box,
   official neighborhood boundaries, flood layers, open data, supported sites).
   Porto Alegre, Brazil, is included as the example region.
+
+Configuration keys are in English, like the code.
 
 A search sets the mode (`rent` or `buy`), the mandatory filters, the places that
 must be reachable, neighborhood priority tiers, flood distance thresholds, the

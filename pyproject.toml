@@ -20,7 +20,8 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=7", "ruff>=0.5"]
+# ruff is pinned so that the formatting check gives the same result locally and in CI
+dev = ["pytest>=7", "ruff==0.17.8"]
 
 [project.scripts]
 house-hunter = "househunter.cli:main"

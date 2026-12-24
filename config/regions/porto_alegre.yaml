@@ -44,8 +44,9 @@ open_data:
     portal: https://dadosabertos.poa.br
     datastore_resources: {all: cb96a73e-e18b-4371-95c5-2cf20e359e6c}
 
-# Listing sites with a collector for this region. Sites that refuse automated
-# access are not included: House Hunter does not work around blocks.
+# Listing sites planned for this region. A site works only once its collector
+# exists (see the roadmap in the README). Sites that refuse automated access are
+# not listed: House Hunter does not work around blocks.
 sources: [guarida, auxiliadora, chavesnamao, quintoandar, leindecker, lopes]
 
 attribution:

@@ -24,8 +24,8 @@ a crowded one skips phases silently.
 ## Inputs
 
 - **Target**: a commit, a `<base>..<head>` range, or a PR number. Default:
-  commits not yet on the upstream branch (`@{upstream}..HEAD`), or `HEAD` when
-  there is no upstream.
+  commits not yet on the upstream branch (`@{upstream}..HEAD`), or the whole
+  history when there is no upstream yet.
 - For a PR: `gh pr view <n>` and `gh pr diff <n>`; also `gh pr checks <n>`.
 
 Write the report in the language the user writes in.
@@ -49,8 +49,10 @@ change still runs phases 2, 3 and 5; mark the rest N/A with the reason.
 
 It builds the head in a throwaway worktree (uncommitted files cannot affect the
 result) and runs ruff, format check, pytest and the example-config validation,
-then scans changed files for secrets, personal data, Google Sheet URLs, local
-paths and e-mails, checks forbidden tracked paths and author e-mails. Personal
+then scans the files changed by **every commit** of the range for secrets,
+personal data, Google Sheet URLs, local paths and e-mails (a secret added and
+later removed is still caught), checks forbidden tracked paths and author
+e-mails. It needs bash 4+ (on macOS, a newer bash than the system one). Personal
 terms that must never be published go in `.git/info/review-denylist`, one regex
 per line: that file is local and never committed. Every FAIL is a finding; a
 scan hit is reported as file:line and pattern only, never its value.
