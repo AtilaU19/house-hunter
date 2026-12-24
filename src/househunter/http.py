@@ -81,7 +81,15 @@ class Blocked(FetchError):
 
 
 class Disallowed(FetchError):
-    """robots.txt does not allow this URL (or could not be read)."""
+    """robots.txt does not allow this URL (or could not be read).
+
+    ``site_wide`` is True when nothing on the site may be fetched (robots.txt
+    unreadable, or a Crawl-delay above the limit); False when only this URL is
+    disallowed."""
+
+    def __init__(self, message: str, *, site_wide: bool = False) -> None:
+        super().__init__(message)
+        self.site_wide = site_wide
 
 
 class BudgetExhausted(FetchError):
@@ -210,16 +218,27 @@ class PoliteClient:
 
     # -- public API ---------------------------------------------------------
 
-    def get(self, url: str, *, max_age: timedelta | None = None, cache: bool = True) -> Response:
+    def get(
+        self,
+        url: str,
+        *,
+        max_age: timedelta | None = None,
+        cache: bool = True,
+        follow_redirects: bool = True,
+    ) -> Response:
         """Fetch a URL politely. Raises Blocked, Disallowed, BudgetExhausted or
         FetchError; any other HTTP status (404, 410, 500...) is returned.
 
         ``cache=False`` neither reads nor writes the cache: for pages whose
         content changes between runs (search results) or that should not be
-        kept on disk."""
+        kept on disk. ``follow_redirects=False`` returns a redirect as it is
+        (status 3xx, ``headers["location"]``), so the caller can recognize a
+        "listing not found" redirect without fetching its target."""
         with self._lock:
             age = self.cache_max_age if max_age is None else max_age
-            return self._get(url, age if cache else timedelta(0), store=cache)
+            return self._get(
+                url, age if cache else timedelta(0), store=cache, follow=follow_redirects
+            )
 
     def mark_blocked(self, url_or_host: str, reason: str) -> None:
         """Let a collector report a block it detected itself (e.g. a login wall)."""
@@ -259,7 +278,9 @@ class PoliteClient:
         origin = f"{parts.scheme}://{shown}" + (f":{port}" if port else "")
         return origin, host
 
-    def _get(self, url: str, max_age: timedelta, *, store: bool = True) -> Response:
+    def _get(
+        self, url: str, max_age: timedelta, *, store: bool = True, follow: bool = True
+    ) -> Response:
         cached = self._cache_read(url, max_age)
         if cached is not None:
             return cached
@@ -267,7 +288,7 @@ class PoliteClient:
         for _ in range(self.max_redirects + 1):
             raw = self._fetch(target, check_robots=True)
             location = raw.headers.get("location")
-            if raw.status in REDIRECT_STATUSES and location:
+            if follow and raw.status in REDIRECT_STATUSES and location:
                 target = urljoin(target, location)
                 continue
             break
@@ -333,7 +354,7 @@ class PoliteClient:
         if state.robots is None and state.robots_error is None:
             self._load_robots(origin, state)
         if state.robots_error is not None:
-            raise Disallowed(f"{host}: {state.robots_error}; skipping the site")
+            raise Disallowed(f"{host}: {state.robots_error}; skipping the site", site_wide=True)
         assert state.robots is not None
         if not state.robots.can_fetch(url):
             raise Disallowed(f"robots.txt of {host} does not allow {url}")

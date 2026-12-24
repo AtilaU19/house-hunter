@@ -9,9 +9,9 @@ check location, flood risk and access to the places that matter to you, score
 each property, and keep everything in a Google Sheet with an interactive map.
 
 > **Status: early development.** So far there are the configuration format and
-> its validation, the local state database, the polite HTTP client and the first
-> two collectors (rent searches). The other pipeline steps are being built one at
-> a time (see [Roadmap](#roadmap)).
+> its validation, the local state database, the polite HTTP client, the first two
+> collectors (rent searches) and the reading of each listing page. The other
+> pipeline steps are being built one at a time (see [Roadmap](#roadmap)).
 
 ## Design principles
 
@@ -49,8 +49,10 @@ cp config/example.yaml config/local.yaml   # edit it with your own criteria
 
 `house-hunter collect` reads the search results of every site in `sources`
 (`--source guarida` for one site) and records them in the local state.
-`house-hunter status` shows how many listings are active or gone and the latest
-collection runs.
+`house-hunter read` then reads the page of each new or outdated listing that
+still fits the search (description, the site's feature list, fees) and extracts
+features from the text. `house-hunter status` shows how many listings are
+active or gone and the latest collection runs.
 
 ## Collectors
 
@@ -64,7 +66,13 @@ Both read rent searches only for now. A collector reads the search results
 listing page. A run counts as complete only when it read as many listings as
 the site says it has; anything less (or more) is recorded as partial, with the
 reason. A fee or rent printed as 0 is kept as not informed, since sites print 0
-both for "none" and for "not filled in". Search pages are never cached.
+both for "none" and for "not filled in". Search and listing pages are never
+cached: results change, and listing pages can carry the agent's contacts.
+
+Features read from each listing page are tri-state: yes when the text or the
+site states it, no only when the text says so ("sem elevador"), unknown
+otherwise. Bedrooms count only when the text says "dormitórios"; a dependência,
+sótão or reversible room leaves the count to be confirmed.
 Chaves na Mão is not supported: its terms of use forbid automated collection.
 
 ## Configuration
@@ -109,7 +117,7 @@ variable named in `output.credentials_env`.
 | 0 | Project skeleton, configuration format and validation ✅ |
 | 1 | Data model, local state between runs, polite HTTP client ✅ |
 | 2 | First collectors (Guarida, Auxiliadora), rent searches ✅ |
-| 3 | Reading each listing into structured fields |
+| 3 | Reading each listing into structured fields ✅ |
 | 4 | Duplicate detection |
 | 5 | Geocoding, official neighborhood, flood layers, elevation |
 | 6 | Access to places, price reference and score |

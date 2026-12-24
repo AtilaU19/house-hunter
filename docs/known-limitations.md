@@ -32,13 +32,6 @@ state.
 which suits the example region but not others.
 *Fix:* read the language from the region file.
 
-**L15. The page cache keeps raw pages on disk.** Search result pages are never
-cached, but listing pages (read from stage 3) will be, and they can carry the
-names and contacts of the agency and agent. The cache stays in `data_dir`, which
-git ignores, and expired files are not deleted.
-*Fix:* do not cache listing pages either, or delete cache files older than
-`cache_hours` at the start of every run.
-
 ## Local state (`src/househunter/state.py`)
 
 **L6. Two processes writing at the same time.** SQLite waits up to 5 seconds for
@@ -89,6 +82,26 @@ condominium, for example) until someone confirms it.
 **L22. Every run reads the search pages again.** They are never cached, so a
 second `collect` on the same day repeats the requests. This is on purpose:
 results change, and raw pages hold contacts.
+
+## Listing pages (`src/househunter/read.py`, `features.py`)
+
+**L23. Features are read from the text by rules.** Elevator, floor, furnished,
+pets, doorman, guarantor, sun and extras come from Portuguese phrases and the
+site's own feature list. A feature the text words in an unusual way stays
+unknown; one mentioned only in a photo is never seen. A building description
+inside the listing text (amenities of the condominium) counts as stated.
+
+**L24. Bedrooms in the text are a hint.** `bedrooms_stated` counts only
+"dormitórios"; when the text never says it, or mentions a dependência, sótão or
+reversible room, the count stays to be confirmed by a person (photos, visit).
+
+**L25. Reading is spread over runs.** Each run reads at most
+`http.max_requests_per_site` pages per site, new listings first; the rest wait
+for the next run. A listing is read again only after `read.refresh_days`.
+
+**L26. Only e-mails and phone numbers are masked in listing texts.** An agent's
+name written in the description stays, since names cannot be told apart from
+other words. The texts stay in the local state, which git ignores.
 
 ## Review gate (`.claude/skills/commit-review/`)
 

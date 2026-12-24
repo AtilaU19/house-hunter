@@ -14,13 +14,13 @@ from pathlib import Path
 from househunter import __version__
 from househunter.collect import run_collection
 from househunter.config import Config, ConfigError, load_config
+from househunter.read import run_read
 from househunter.state import StateError, StateStore
 
 DEFAULT_CONFIG = Path("config/local.yaml")
 
 # step name -> (help text, plan stage that implements it)
 PLANNED_STEPS = {
-    "read": ("read each listing page into structured fields", 3),
     "dedup": ("merge listings of the same property", 4),
     "locate": ("geocode and assign the official neighborhood", 5),
     "flood": ("measure distances to the region's flood layers", 5),
@@ -86,6 +86,10 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("check-config", help="validate the configuration and print a summary")
     status = sub.add_parser("status", help="show recent runs and what changed in each")
     status.add_argument("--runs", type=int, default=10, help="how many runs to show (default 10)")
+    read = sub.add_parser("read", help="read the page of each new or outdated listing")
+    read.add_argument(
+        "--source", action="append", metavar="SITE", help="read only this site (repeatable)"
+    )
     collect = sub.add_parser("collect", help="collect listings from each configured site")
     collect.add_argument(
         "--source",
@@ -122,6 +126,8 @@ def main(argv: list[str] | None = None) -> int:
         return _status(cfg, args.runs)
     if args.command == "collect":
         return _collect(cfg, args.source)
+    if args.command == "read":
+        return _read(cfg, args.source)
     print(_summary(cfg))
     return 0
 
@@ -138,6 +144,18 @@ def _collect(cfg: Config, sources: list[str] | None) -> int:
     # Exit 0 even for partial runs: they are recorded, and `status` shows why.
     # Exit 1 when no configured site has a collector: nothing was collected.
     return 0 if any(o.summary is not None for o in outcomes) else 1
+
+
+def _read(cfg: Config, sources: list[str] | None) -> int:
+    try:
+        outcomes = run_read(cfg, sources=sources)
+    except ValueError as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    except (StateError, sqlite3.Error) as exc:
+        print(f"Cannot use the state database: {exc}", file=sys.stderr)
+        return 1
+    return 0 if any(o.stopped != "no reader for this site yet" for o in outcomes) else 1
 
 
 def _status(cfg: Config, limit: int) -> int:

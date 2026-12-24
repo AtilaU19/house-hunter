@@ -35,14 +35,6 @@ compartilhem um único estado.
 serve à região de exemplo, mas não a outras.
 *Correção:* ler o idioma do arquivo da região.
 
-**L15. O cache de páginas guarda o HTML bruto no disco.** As páginas de
-resultados de busca nunca vão para o cache, mas as páginas de anúncio (lidas a
-partir da etapa 3) vão, e elas podem trazer nome e contato da imobiliária e do
-corretor. O cache fica em `data_dir`, que o git ignora, e os arquivos vencidos
-não são apagados.
-*Correção:* não guardar também as páginas de anúncio, ou apagar no início de
-cada rodada os arquivos do cache mais velhos que `cache_hours`.
-
 ## Estado local (`src/househunter/state.py`)
 
 **L6. Dois processos gravando ao mesmo tempo.** O SQLite espera até 5 segundos
@@ -96,6 +88,28 @@ zero verdadeiro (sem condomínio, por exemplo) até alguém confirmar.
 **L22. Toda rodada lê de novo as páginas de busca.** Elas nunca vão para o
 cache, então um segundo `collect` no mesmo dia repete as requisições. É de
 propósito: os resultados mudam, e o HTML bruto traz contatos.
+
+## Páginas de anúncio (`src/househunter/read.py`, `features.py`)
+
+**L23. As características saem do texto por regras.** Elevador, andar,
+mobiliado, animais, portaria, fiador, sol e extras vêm de frases em português e
+da lista de características do próprio site. Uma característica escrita de jeito
+incomum fica desconhecida; uma que só aparece em foto nunca é vista. A descrição
+do prédio dentro do texto do anúncio (áreas comuns do condomínio) conta como
+informada.
+
+**L24. Os dormitórios do texto são uma pista.** `bedrooms_stated` conta só
+"dormitórios"; quando o texto não diz, ou cita dependência, sótão ou quarto
+reversível, a contagem fica para uma pessoa confirmar (fotos, visita).
+
+**L25. A leitura se espalha por várias rodadas.** Cada rodada lê no máximo
+`http.max_requests_per_site` páginas por site, anúncios novos primeiro; o resto
+espera a próxima rodada. Um anúncio só é lido de novo depois de
+`read.refresh_days`.
+
+**L26. Nos textos dos anúncios, só e-mails e telefones são mascarados.** O nome
+de um corretor escrito na descrição fica, porque nomes não se distinguem de
+outras palavras. Os textos ficam no estado local, que o git ignora.
 
 ## Gate de revisão (`.claude/skills/commit-review/`)
 

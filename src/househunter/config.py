@@ -139,6 +139,8 @@ class Config:
     output: Output
     data_dir: Path
     path: Path
+    # Days before a listing page already read is read again (stage 3).
+    read_refresh_days: float = 30.0
 
 
 def _read_yaml(path: Path, problems: list[str]) -> dict[str, Any] | None:
@@ -589,6 +591,13 @@ def load_config(path: str | Path, regions_dir: str | Path | None = None) -> Conf
         cache_hours=cache_hours,
     )
     data_dir = Path(_text(data.get("data_dir"), "data_dir", problems) or "data")
+    rd = _section(data, "read", problems)
+    refresh = _number(
+        rd.get("refresh_days", 30.0), "read.refresh_days", problems, minimum=0, required=True
+    )
+    if refresh is not None and refresh > 3650:
+        problems.append("read.refresh_days must be at most 3650")
+        refresh = 3650.0
     o = _section(data, "output", problems)
     output = Output(
         google_sheet_id=_text(o.get("google_sheet_id"), "output.google_sheet_id", problems),
@@ -615,5 +624,6 @@ def load_config(path: str | Path, regions_dir: str | Path | None = None) -> Conf
         http=http,
         output=output,
         data_dir=data_dir,
+        read_refresh_days=refresh if refresh is not None else 30.0,
         path=path,
     )

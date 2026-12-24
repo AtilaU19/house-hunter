@@ -78,6 +78,9 @@ http:
 # A relative path is relative to the folder you run house-hunter from.
 data_dir: data
 
+read:
+  refresh_days: 30            # read a listing page again after this many days
+
 # Used from stage 7 (sheet output) on.
 output:
   google_sheet_id: null       # set it only in config/local.yaml

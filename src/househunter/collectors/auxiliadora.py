@@ -16,12 +16,13 @@ from __future__ import annotations
 import json
 import re
 from typing import Any
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urljoin
 
 from househunter.collectors.base import (
     RESULT_ERRORS,
     CollectorError,
     CollectResult,
+    ListingPage,
     Search,
     completeness,
     coordinates,
@@ -225,6 +226,104 @@ def _from_ld_node(node: dict[str, Any]) -> Listing:
     )
 
 
+# -- listing pages (stage 3) ------------------------------------------------------
+
+# Numeric entries of caracteristicaImovel, already read as fields.
+_MEASURES = frozenset({"areaprivativa", "areatotal", "dormitorios", "banheiros", "vagas", "suites"})
+_TEXT_ROW = re.compile(r"(?:^|\n)([0-9a-f]+):T([0-9a-f]+),")
+_REFERENCE = re.compile(r"^\$([0-9a-f]+)$")
+# Where the site sends a listing that is no longer offered (robots.txt
+# disallows fetching it, so it is recognized, not followed).
+REMOVED_PATH = "/imovel/nao-encontrado"
+_MAX_TRIES = 5000
+# Decoding attempts for one page, all markers together: a cap on the cost.
+_MAX_TOTAL_TRIES = 20000
+_NOT_FOUND = re.compile(r"n[ãa]o encontrad[oa]", re.IGNORECASE)
+
+
+def _text_rows(flight: str) -> dict[str, str]:
+    """Rows written as "<id>:T<hex byte length>,<text>" in the stream."""
+    rows = {}
+    for match in _TEXT_ROW.finditer(flight):
+        size = int(match.group(2), 16)
+        start = match.end()
+        # The length counts UTF-8 bytes, which are at least as many as characters.
+        rows[match.group(1)] = (
+            flight[start : start + size].encode("utf-8")[:size].decode("utf-8", errors="ignore")
+        )
+    return rows
+
+
+def _listing_object(flight: str, code: str | None) -> dict[str, Any] | None:
+    """The listing's own object: it has caracteristicaImovel, link and codigo
+    (the building's description and similar listings are other objects)."""
+    decoder = json.JSONDecoder()
+    total = 0
+    for marker in re.finditer(r'"caracteristicaImovel"\s*:', flight):
+        pos, tries = marker.start(), 0
+        while tries < _MAX_TRIES and total < _MAX_TOTAL_TRIES:
+            tries += 1
+            total += 1
+            pos = flight.rfind("{", 0, pos)
+            if pos < 0:
+                break
+            try:
+                value, _ = decoder.raw_decode(flight, pos)
+            except (ValueError, RecursionError):
+                continue
+            if isinstance(value, dict) and "caracteristicaImovel" in value and "link" in value:
+                if code is None or str(value.get("codigo")) == code:
+                    return value
+                break  # an object of another listing: try the next marker
+    return None
+
+
+def parse_listing_page(html: str, code: str | None = None) -> ListingPage:
+    """Read one listing page. ``code`` picks the listing when the page also
+    shows others. Agency and agent fields are never read."""
+    flight = _flight_text(html)
+    if not flight:
+        raise CollectorError("no page data in the listing page")
+    obj = _listing_object(flight, code)
+    if obj is None:
+        raise CollectorError("the listing data was not found in the page")
+    description = obj.get("descricao")
+    if isinstance(description, str):
+        reference = _REFERENCE.match(description)
+        if reference:
+            description = _text_rows(flight).get(reference.group(1))
+    description = _clean_text(description) if isinstance(description, str) else None
+    features: list[str] = []
+    for entry in items(obj.get("caracteristicaImovel")):
+        slug = text(mapping(entry).get("slug"))
+        if slug and slug.lower() not in _MEASURES and mapping(entry).get("valor") not in (0, "0"):
+            features.append(slug.lower())
+    for entry in items(obj.get("caracteristicaCondominio")):
+        slug = text(mapping(entry).get("slug"))
+        if slug:
+            features.append(slug.lower())
+    for entry in items(obj.get("campanhas")):
+        slug = text(mapping(entry).get("slug"))
+        if slug == "mobiliado":  # a campaign tag that states a feature
+            features.append(slug)
+    try:
+        listing = from_page_data({k: obj.get(k) for k in _KEEP})
+    except RESULT_ERRORS:
+        listing = None
+    return ListingPage(
+        description=description,
+        site_features=tuple(dict.fromkeys(features)),
+        listing=listing,
+        page_code=text(obj.get("codigo")),
+    )
+
+
+def _clean_text(value: str) -> str | None:
+    lines = [re.sub(r"[ \t\r\f\v]+", " ", line).strip() for line in value.split("\n")]
+    cleaned = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+    return cleaned or None
+
+
 class AuxiliadoraCollector:
     name = "auxiliadora"
 
@@ -266,3 +365,23 @@ class AuxiliadoraCollector:
         result.complete = complete and not problems
         result.note = "; ".join(problems + ([why] if why else []))
         return result
+
+    def read(self, client: PoliteClient, listing: Listing) -> ListingPage:
+        """Read one listing page; raises FetchError or CollectorError."""
+        response = client.get(listing.url, cache=False, follow_redirects=False)
+        location = response.headers.get("location", "")
+        if response.status in (301, 302, 303, 307, 308):
+            if REMOVED_PATH in location:
+                return ListingPage(None, (), None, removed=True)
+            if not location:
+                raise CollectorError(f"redirect without a target for {listing.url}")
+            # An ordinary redirect: go straight to its target (one request, not two).
+            response = client.get(urljoin(listing.url, location), cache=False)
+        if response.status in (404, 410):
+            # Removed only when the body is the site's "not found" page.
+            if _NOT_FOUND.search(response.text()):
+                return ListingPage(None, (), None, removed=True)
+            raise CollectorError(f"HTTP {response.status} for {listing.url}")
+        if response.status != 200:
+            raise CollectorError(f"HTTP {response.status} for {listing.url}")
+        return parse_listing_page(response.text(), listing.source_id)

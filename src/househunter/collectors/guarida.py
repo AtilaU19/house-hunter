@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import replace
+from html import unescape
 from typing import Any
 from urllib.parse import quote, urlencode
 
@@ -21,6 +23,7 @@ from househunter.collectors.base import (
     RESULT_ERRORS,
     CollectorError,
     CollectResult,
+    ListingPage,
     Search,
     completeness,
     coordinates,
@@ -227,3 +230,104 @@ class GuaridaCollector:
         if below + above != total:
             problems.append(f"R$ {low}-{high}: halves add up to {below + above}, not {total}")
         return total
+
+    def read(self, client: PoliteClient, listing: Listing) -> ListingPage:
+        """Read one listing page; raises FetchError or CollectorError."""
+        response = client.get(listing.url, cache=False)
+        if response.status in (404, 410):
+            # Removed only when the body is the site's "not found" page; a bare
+            # 404 (an error page, a wrong URL) says nothing about the listing.
+            page = parse_listing_page(response.text())
+            if page.removed:
+                return page
+            raise CollectorError(f"HTTP {response.status} for {listing.url}")
+        if response.status != 200:
+            raise CollectorError(f"HTTP {response.status} for {listing.url}")
+        return parse_listing_page(response.text())
+
+
+# -- one listing page (stage 3) -------------------------------------------------
+# The listing page carries the same __NEXT_DATA__ JSON, with one object,
+# ``props.pageProps.imovel``. Its ``similares`` (other listings), agent and
+# contact data are never read.
+
+_BREAK_TAGS = re.compile(r"<\s*br\s*/?\s*>|</\s*(?:p|div|li|h\d)\s*>", re.IGNORECASE)
+_ANY_TAG = re.compile(r"<[^>]+>")
+
+
+def parse_listing_page(html: str) -> ListingPage:
+    """What one Guarida listing page says. Raises CollectorError when the page
+    does not have the expected layout; returns ``removed=True`` when the site
+    no longer offers the listing."""
+    match = _NEXT_DATA.search(html)
+    if not match:
+        raise CollectorError("no __NEXT_DATA__ script in the listing page")
+    try:
+        data = json.loads(match.group(1))
+        page_props = data["props"]["pageProps"]
+    except (ValueError, KeyError, TypeError, RecursionError) as exc:
+        raise CollectorError(f"unexpected listing page data: {type(exc).__name__}") from None
+    if not isinstance(page_props, dict):
+        raise CollectorError("unexpected listing page data: pageProps is not an object")
+    if "imovel" not in page_props:
+        raise CollectorError("unexpected listing page data: no 'imovel'")
+    imovel = page_props["imovel"]
+    if imovel is None:
+        # The site's own "not found" page (HTTP 404 with "imovel": null).
+        return ListingPage(description=None, site_features=(), listing=None, removed=True)
+    if not isinstance(imovel, dict):
+        raise CollectorError("unexpected listing page data: imovel is not an object")
+    return ListingPage(
+        description=_description(imovel),
+        site_features=_site_features(imovel.get("caracteristicas")),
+        listing=_page_listing(imovel),
+        page_code=text(imovel.get("codigo")),
+    )
+
+
+def _description(imovel: dict[str, Any]) -> str | None:
+    raw = imovel.get("descricao")
+    if isinstance(raw, str):
+        return _plain_lines(raw)
+    html = imovel.get("descricaoHtml")
+    if isinstance(html, str):
+        broken = _BREAK_TAGS.sub("\n", html)
+        return _plain_lines(unescape(_ANY_TAG.sub("", broken)))
+    return None
+
+
+def _plain_lines(raw: str) -> str | None:
+    """Collapse whitespace inside each line; keep the line breaks between paragraphs."""
+    lines = [re.sub(r"\s+", " ", line).strip() for line in raw.splitlines()]
+    cleaned = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+    return cleaned or None
+
+
+def _site_features(value: Any) -> tuple[str, ...]:
+    groups = mapping(value)
+    found: list[str] = []
+    for key in ("imovel", "condominio"):
+        for feature in items(groups.get(key)):
+            word = text(feature)
+            if word and word.lower() not in found:
+                found.append(word.lower())
+    return tuple(found)
+
+
+def _page_listing(imovel: dict[str, Any]) -> Listing | None:
+    # Only the first photo is ever read; to_listing takes it from this list.
+    trimmed = {**imovel, "fotos": items(imovel.get("fotos"))[:1]}
+    try:
+        listing = to_listing(trimmed)
+    except RESULT_ERRORS:
+        return None
+    # The page's ``endereco`` is not split for the place: the breadcrumbs say it.
+    places = {"bairro": None, "cidade": None}
+    for crumb in items(imovel.get("breadcrumbs")):
+        kind = mapping(crumb).get("tipo")
+        if isinstance(kind, str) and kind in places and places[kind] is None:
+            places[kind] = text(mapping(crumb).get("nome"))
+    try:
+        return replace(listing, neighborhood=places["bairro"], city=places["cidade"])
+    except RESULT_ERRORS:
+        return None

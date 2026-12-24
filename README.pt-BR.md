@@ -11,8 +11,9 @@ Google com mapa interativo.
 
 > **Situação: início do desenvolvimento.** Por enquanto existem o formato da
 > configuração e a validação dele, o banco local de estado, o cliente HTTP
-> educado e os dois primeiros coletores (buscas de aluguel). As demais etapas
-> estão sendo construídas uma a uma (veja o [Roteiro](#roteiro)).
+> educado, os dois primeiros coletores (buscas de aluguel) e a leitura da página
+> de cada anúncio. As demais etapas estão sendo construídas uma a uma (veja o
+> [Roteiro](#roteiro)).
 
 ## Princípios de desenho
 
@@ -51,8 +52,10 @@ cp config/example.yaml config/local.yaml   # edite com os seus critérios
 
 `house-hunter collect` lê os resultados de busca de cada site em `sources`
 (`--source guarida` para um só) e os grava no estado local.
-`house-hunter status` mostra quantos imóveis estão ativos ou saíram do ar e as
-últimas rodadas de coleta.
+`house-hunter read` lê então a página de cada anúncio novo ou desatualizado que
+ainda serve para a busca (descrição, lista de características do site, taxas) e
+extrai as características do texto. `house-hunter status` mostra quantos imóveis
+estão ativos ou saíram do ar e as últimas rodadas de coleta.
 
 ## Coletores
 
@@ -67,7 +70,14 @@ página de cada anúncio. Uma rodada só conta como completa quando leu tantos
 anúncios quanto o site diz ter; menos (ou mais) que isso é gravado como
 parcial, com o motivo. Uma taxa ou aluguel impresso como 0 fica como não
 informado, porque os sites imprimem 0 tanto para "não tem" quanto para "não
-preenchido". As páginas de busca nunca vão para o cache. O Chaves na Mão não é suportado: os termos de uso dele proíbem coleta
+preenchido". As páginas de busca e de anúncio nunca vão para o cache: os
+resultados mudam, e a página do anúncio pode trazer os contatos do corretor.
+
+As características lidas da página de cada anúncio têm três estados: sim quando
+o texto ou o site informa, não só quando o texto diz ("sem elevador"),
+desconhecido nos demais casos. Os dormitórios só contam quando o texto diz
+"dormitórios"; dependência, sótão ou quarto reversível deixam a contagem para
+confirmar. O Chaves na Mão não é suportado: os termos de uso dele proíbem coleta
 automatizada.
 
 ## Configuração
@@ -113,7 +123,7 @@ ambiente indicada em `output.credentials_env`.
 | 0 | Esqueleto, formato e validação da configuração ✅ |
 | 1 | Modelo de dados, estado local entre rodadas, cliente HTTP educado ✅ |
 | 2 | Primeiros coletores (Guarida, Auxiliadora), buscas de aluguel ✅ |
-| 3 | Leitura de cada anúncio em campos estruturados |
+| 3 | Leitura de cada anúncio em campos estruturados ✅ |
 | 4 | Remoção de repetidos |
 | 5 | Localização, bairro oficial, camadas de enchente, altitude |
 | 6 | Acesso aos locais, referência de preço e score |

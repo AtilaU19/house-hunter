@@ -72,6 +72,19 @@ class CollectResult:
             self.listings.append(listing)
 
 
+@dataclass(frozen=True)
+class ListingPage:
+    """What one listing page says (stage 3), beyond the search results."""
+
+    description: str | None  # the listing text, plain (no HTML)
+    site_features: tuple[str, ...]  # the site's own feature words, lower case
+    listing: Listing | None  # fields re-read from the page, when it has them
+    removed: bool = False  # the page says the listing is no longer offered
+    # The code of the listing the page shows, read on its own (not through
+    # ``listing``), so a page of another listing is recognized and refused.
+    page_code: str | None = None
+
+
 class Collector(Protocol):
     name: str
 
@@ -166,7 +179,15 @@ def items(value: Any) -> list[Any]:
 
 
 # Errors a single malformed result can raise; it is skipped and noted.
-RESULT_ERRORS = (CollectorError, ValueError, TypeError, AttributeError, KeyError)
+RESULT_ERRORS = (
+    CollectorError,
+    ValueError,
+    TypeError,
+    AttributeError,
+    KeyError,
+    OverflowError,
+    RecursionError,
+)
 
 
 def completeness(read: int, total: int | None) -> tuple[bool, str]:

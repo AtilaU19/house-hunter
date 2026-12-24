@@ -21,8 +21,30 @@ from typing import Any
 
 from househunter.models import PRICE_FIELDS, Listing
 
-SCHEMA_VERSION = 1
-_TABLES = frozenset({"meta", "runs", "listings", "observations"})
+SCHEMA_VERSION = 2
+_TABLES = frozenset({"meta", "runs", "listings", "observations", "details"})
+
+# What each listing page said (stage 3). One row per listing, replaced on each
+# read. Added in schema 2.
+_DETAILS = """
+CREATE TABLE details (
+    key TEXT PRIMARY KEY REFERENCES listings(key),
+    read_at TEXT NOT NULL,
+    removed INTEGER NOT NULL,
+    description TEXT,
+    site_features TEXT NOT NULL,
+    features TEXT NOT NULL,
+    page_listing TEXT
+);
+"""
+# Upgrades from each older schema, applied in order, each in one transaction.
+_UPGRADES = {
+    1: (
+        "BEGIN;\n"
+        + _DETAILS
+        + "UPDATE meta SET value = '2' WHERE key = 'schema_version';\nCOMMIT;\n"
+    ),
+}
 
 
 class StateError(RuntimeError):
@@ -93,6 +115,7 @@ CREATE TABLE observations (
     previous_prices TEXT,
     PRIMARY KEY (run_id, key)
 );
+{details}
 INSERT INTO meta (key, value) VALUES ('schema_version', '{version}');
 COMMIT;
 """
@@ -173,7 +196,7 @@ class StateStore:
             # One transaction: an interrupted first run leaves an empty file,
             # never tables without a schema version.
             try:
-                self._db.executescript(_SCHEMA.format(version=SCHEMA_VERSION))
+                self._db.executescript(_SCHEMA.format(version=SCHEMA_VERSION, details=_DETAILS))
             except sqlite3.Error:
                 if self._db.in_transaction:
                     self._db.rollback()
@@ -191,8 +214,20 @@ class StateStore:
                 f"{self.path} was created by a newer House Hunter (schema {version}); "
                 "update House Hunter to use it"
             )
-        if version < SCHEMA_VERSION:
-            raise StateError(f"{self.path} has an unsupported schema version {version}")
+        while version < SCHEMA_VERSION:
+            upgrade = _UPGRADES.get(version)
+            if upgrade is None:
+                raise StateError(f"{self.path} has an unsupported schema version {version}")
+            try:
+                self._db.executescript(upgrade)
+            except sqlite3.Error:
+                if self._db.in_transaction:
+                    self._db.rollback()
+                raise
+            version += 1
+            tables = {
+                r[0] for r in self._db.execute("SELECT name FROM sqlite_master WHERE type='table'")
+            }
         if not _TABLES <= tables:
             missing = ", ".join(sorted(_TABLES - tables))
             raise StateError(f"{self.path} is incomplete (missing tables: {missing})")
@@ -372,6 +407,69 @@ class StateStore:
         return self._db.execute(
             "SELECT COUNT(*) FROM listings WHERE status = ?", (status,)
         ).fetchone()[0]
+
+    # -- listing pages (stage 3) -----------------------------------------------
+
+    def save_details(
+        self,
+        key: str,
+        *,
+        removed: bool,
+        description: str | None,
+        site_features: list[str] | tuple[str, ...],
+        features: dict[str, Any],
+        page_listing: Listing | None,
+    ) -> None:
+        """Store what a listing page said. A page that says the listing is no
+        longer offered marks it gone: the site states it, nothing is inferred."""
+        now = self._stamp()
+        with self._tx() as db:
+            if db.execute("SELECT 1 FROM listings WHERE key = ?", (key,)).fetchone() is None:
+                raise StateError(f"no listing {key} in the state database")
+            db.execute(
+                "INSERT OR REPLACE INTO details (key, read_at, removed, description, "
+                "site_features, features, page_listing) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    key,
+                    now,
+                    int(bool(removed)),
+                    description,
+                    _json(list(site_features)),
+                    _json(features),
+                    _json(page_listing.to_dict()) if page_listing is not None else None,
+                ),
+            )
+            if removed:
+                db.execute(
+                    "UPDATE listings SET status = 'gone', gone_at = ? "
+                    "WHERE key = ? AND status = 'active'",
+                    (now, key),
+                )
+
+    def details(self, key: str) -> dict[str, Any] | None:
+        row = self._db.execute("SELECT * FROM details WHERE key = ?", (key,)).fetchone()
+        if row is None:
+            return None
+        return {
+            "key": row["key"],
+            "read_at": row["read_at"],
+            "removed": bool(row["removed"]),
+            "description": row["description"],
+            "site_features": _load(row["site_features"], "listing page"),
+            "features": _load(row["features"], "listing page"),
+            "page_listing": _listing(row["page_listing"]) if row["page_listing"] else None,
+        }
+
+    def keys_to_read(self, source: str, read_before: str) -> list[str]:
+        """Active listings of a source never read, or last read before
+        ``read_before`` (an ISO timestamp), oldest first."""
+        rows = self._db.execute(
+            "SELECT l.key FROM listings l LEFT JOIN details d ON d.key = l.key "
+            "WHERE l.source = ? AND l.status = 'active' "
+            "AND (d.key IS NULL OR d.read_at < ?) ORDER BY d.read_at IS NOT NULL, d.read_at, l.key",
+            (source, read_before),
+        )
+        return [r[0] for r in rows]
 
     def price_history(self, key: str) -> list[tuple[str, dict[str, float | None]]]:
         """Observed prices over time, one entry per change (first sighting included)."""
