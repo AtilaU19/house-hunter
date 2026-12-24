@@ -61,6 +61,35 @@ configuration file. Running from another folder creates a new, empty state.
 *Fix:* resolve it against the configuration file's folder, or print the absolute
 path in every command (`status` already does).
 
+## Collectors (`src/househunter/collectors/`)
+
+**L16. Rent searches only.** The search URLs for purchases were not verified, so
+a `buy` search ends as a partial run with that reason instead of guessing.
+*Fix:* check each site's purchase search pages and add them.
+
+**L17. Guarida splits by whole reais.** A rent with cents, or more than 15
+listings at the same price, cannot be separated, and the run is partial.
+*Fix:* split by a second filter (bedrooms or neighborhood) when prices tie.
+
+**L18. Auxiliadora reads at most 100 pages**, and when only the JSON-LD is
+available the site's total is unknown, so such a run is always partial.
+
+**L19. Site filters are supersets.** Sites filter by rent, not by the monthly
+total, and a search with several property types asks for all types. The
+configuration's filters are applied by a later step, not by the collector.
+
+**L20. Layouts change without notice.** The collectors were checked against the
+real pages on 2026-12-24 (saved locally, never committed); tests use invented
+pages with the same structure. A layout change shows up as partial runs with the
+reason in `house-hunter status`, not as wrong data.
+
+**L21. A fee printed as 0 is "to confirm".** This also hides a true zero (no
+condominium, for example) until someone confirms it.
+
+**L22. Every run reads the search pages again.** They are never cached, so a
+second `collect` on the same day repeats the requests. This is on purpose:
+results change, and raw pages hold contacts.
+
 ## Review gate (`.claude/skills/commit-review/`)
 
 **L9. The gate has no automated tests.** It was checked by hand against scratch
@@ -88,4 +117,6 @@ change what runs.
 **L14. Sites listed for the example region but not yet checked.** Whether
 QuintoAndar, Leindecker and Lopes allow automated access is checked
 (robots.txt and terms of use) before their collectors are written. Chaves na
-Mão was checked and removed: its terms of use forbid automated collection.
+Mão was checked and removed: its terms of use forbid automated collection. Its
+robots.txt allows an `/api/mcp` endpoint for agents; whether its terms allow
+using it was not studied.

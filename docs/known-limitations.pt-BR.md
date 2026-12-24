@@ -65,6 +65,38 @@ de configuração. Rodar de outra pasta cria um estado novo e vazio.
 *Correção:* resolver em relação à pasta do arquivo de configuração, ou mostrar o
 caminho absoluto em todo comando (`status` já mostra).
 
+## Coletores (`src/househunter/collectors/`)
+
+**L16. Só buscas de aluguel.** As URLs de busca de compra não foram conferidas;
+uma busca `buy` termina como rodada parcial com esse motivo, em vez de chutar.
+*Correção:* conferir as páginas de busca de compra de cada site e acrescentá-las.
+
+**L17. A Guarida divide por reais inteiros.** Um aluguel com centavos, ou mais
+de 15 anúncios com o mesmo preço, não pode ser separado, e a rodada fica
+parcial.
+*Correção:* dividir por um segundo filtro (quartos ou bairro) quando os preços
+empatam.
+
+**L18. A Auxiliadora lê no máximo 100 páginas**, e quando só o JSON-LD está
+disponível o total do site é desconhecido, então essa rodada é sempre parcial.
+
+**L19. Os filtros dos sites são mais amplos.** Os sites filtram pelo aluguel,
+não pelo total mensal, e uma busca com vários tipos de imóvel pede todos os
+tipos. Os filtros da configuração são aplicados por uma etapa posterior, não
+pelo coletor.
+
+**L20. Os layouts mudam sem aviso.** Os coletores foram conferidos nas páginas
+reais em 24/12/2026 (salvas localmente, nunca commitadas); os testes usam
+páginas inventadas com a mesma estrutura. Uma mudança de layout aparece como
+rodadas parciais com o motivo em `house-hunter status`, não como dado errado.
+
+**L21. Uma taxa impressa como 0 fica "a confirmar".** Isso também esconde um
+zero verdadeiro (sem condomínio, por exemplo) até alguém confirmar.
+
+**L22. Toda rodada lê de novo as páginas de busca.** Elas nunca vão para o
+cache, então um segundo `collect` no mesmo dia repete as requisições. É de
+propósito: os resultados mudam, e o HTML bruto traz contatos.
+
 ## Gate de revisão (`.claude/skills/commit-review/`)
 
 **L9. O gate não tem testes automatizados.** Foi conferido à mão em
@@ -94,4 +126,5 @@ o 3.10.
 QuintoAndar, Leindecker e Lopes permitem acesso automatizado é conferido
 (robots.txt e termos de uso) antes de os coletores deles serem escritos. O
 Chaves na Mão foi conferido e retirado: os termos de uso dele proíbem coleta
-automatizada.
+automatizada. O robots.txt dele libera um endpoint `/api/mcp` para agentes; não
+foi estudado se os termos permitem usá-lo.
