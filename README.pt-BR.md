@@ -102,6 +102,9 @@ ambiente indicada em `output.credentials_env`.
 | 8 | Mapa interativo dentro da planilha (Apps Script + Leaflet) |
 | 9 | Mais coletores |
 
+As limitações conhecidas, guardadas para correção posterior, estão em
+[docs/known-limitations.pt-BR.md](docs/known-limitations.pt-BR.md).
+
 ## Fontes de dados e créditos
 
 A região de exemplo usa só dados públicos, baixados na hora de rodar e nunca

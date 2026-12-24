@@ -1,0 +1,93 @@
+# Limitações conhecidas
+
+[English](known-limitations.md)
+
+Comportamentos conhecidos, considerados aceitáveis por enquanto e registrados
+para serem revistos depois. Cada item diz por que ficou assim e o que o
+corrigiria. Quando um for corrigido, remova-o deste arquivo e da versão em
+inglês no mesmo commit.
+
+## Cliente HTTP (`src/househunter/http.py`)
+
+**L1. Uma página em cache continua sendo usada depois que o site bloqueia ou
+muda o robots.txt.** O cache é lido antes de qualquer checagem de bloqueio ou de
+robots.txt. Nenhuma requisição é enviada, então nada chega ao site, mas uma
+página que o robots.txt agora proíbe ainda pode alimentar as etapas seguintes
+até o cache expirar (`http.cache_hours`).
+*Correção:* conferir o bloqueio do site e as regras guardadas do robots.txt
+antes de devolver uma página do cache, ou apagar o cache do site quando ele
+bloqueia.
+
+**L2. Um 403 ou 429 no robots.txt bloqueia o site em vez de significar "tudo
+proibido".** A RFC 9309 trata 4xx no robots.txt como "sem regras"; este cliente
+é mais restritivo e trata 403/429 como bloqueio, como em qualquer página. O
+resultado (nada é baixado) é o mesmo, mas a exceção é `Blocked`, não
+`Disallowed`.
+*Correção:* nenhuma, a menos que um coletor precise distinguir os dois casos.
+
+**L3. Sem limite máximo para `Crawl-delay`.** Um site que pede uma pausa muito
+longa é obedecido, o que pode fazer uma rodada levar horas. O limite de
+requisições por site restringe o total de requisições, não o tempo.
+*Correção:* acima de um limite definido na configuração, pular o site com uma
+mensagem clara em vez de esperar.
+
+**L4. `site.test` e `www.site.test` são sites separados.** Pausa, limite e
+bloqueio valem por nome de host, como o robots.txt. Um bloqueio em um nome não
+impede requisições ao outro.
+*Correção:* permitir que um coletor declare todos os nomes do seu site, para que
+compartilhem um único estado.
+
+**L5. `Accept-Language` é fixo em português.** O cabeçalho está no código, o que
+serve à região de exemplo, mas não a outras.
+*Correção:* ler o idioma do arquivo da região.
+
+## Estado local (`src/househunter/state.py`)
+
+**L6. Dois processos gravando ao mesmo tempo.** O SQLite espera até 5 segundos
+por uma trava; depois disso, o erro `database is locked` não vira `StateError`.
+As etapas foram pensadas para rodar uma de cada vez.
+*Correção:* aumentar o tempo de espera e converter `sqlite3.OperationalError`
+em `StateError` em todos os métodos públicos.
+
+**L7. Uma rodada declarada completa é aceita como tal.** Só uma rodada completa
+marca como fora do ar os anúncios não vistos. Uma rodada que não encontrou
+anúncio nenhum não marca nada, mas um coletor que lê só parte dos resultados e
+mesmo assim declara a rodada completa marcaria o resto como fora do ar.
+*Correção:* os coletores comparam o número de anúncios lidos com o total
+informado pelo site, quando ele informa, antes de declarar a rodada completa.
+
+## Configuração
+
+**L8. `data_dir` é relativo à pasta de onde o comando é rodado**, não ao arquivo
+de configuração. Rodar de outra pasta cria um estado novo e vazio.
+*Correção:* resolver em relação à pasta do arquivo de configuração, ou mostrar o
+caminho absoluto em todo comando (`status` já mostra).
+
+## Gate de revisão (`.claude/skills/commit-review/`)
+
+**L9. O gate não tem testes automatizados.** Foi conferido à mão em
+repositórios de rascunho.
+*Correção:* um teste que monta um repositório de rascunho com commits bons e
+ruins conhecidos e roda o script.
+
+**L10. Só mensagens de commit.** A checagem de atribuição lê as mensagens de
+commit; descrições de pull request são lidas a olho.
+
+**L11. Requisitos de plataforma.** O script precisa de bash 4 ou mais novo (o
+macOS vem com o 3.2) e espera `.venv/bin/python`; no Windows, defina
+`HH_PYTHON` com o `Scripts/python.exe` do ambiente virtual.
+
+## Integração contínua
+
+**L12. As GitHub Actions são fixadas por tag, não por hash de commit.** Uma tag
+movida mudaria o que roda.
+*Correção:* fixar cada action no hash completo do commit.
+
+**L13. Python 3.11 a 3.13 só são testados no CI.** O desenvolvimento local usa
+o 3.10.
+
+## Questões em aberto
+
+**L14. Sites listados na região de exemplo e ainda não conferidos.** Se
+QuintoAndar, Leindecker e Lopes permitem acesso automatizado é conferido
+(robots.txt e termos de uso) antes de os coletores deles serem escritos.

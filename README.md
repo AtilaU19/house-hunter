@@ -98,6 +98,9 @@ variable named in `output.credentials_env`.
 | 8 | Interactive map inside the sheet (Apps Script + Leaflet) |
 | 9 | More collectors |
 
+Known limitations, kept for later fixes, are listed in
+[docs/known-limitations.md](docs/known-limitations.md).
+
 ## Data sources and attribution
 
 The example region uses public data only, downloaded at run time and never

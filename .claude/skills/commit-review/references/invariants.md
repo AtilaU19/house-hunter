@@ -86,8 +86,9 @@ README in **both** languages when users must know about it.
 
 ## 7. Bilingual documentation parity
 
-`README.md` and `README.pt-BR.md` (and `CONTRIBUTING.md`, `SECURITY.md`, which
-are bilingual in one file) state the same facts. A change to one side without
+`README.md` and `README.pt-BR.md`, every `docs/<name>.md` and its
+`docs/<name>.pt-BR.md` (and `CONTRIBUTING.md`, `SECURITY.md`, which are
+bilingual in one file) state the same facts. A change to one side without
 the other is a finding, unless it is a translation fix.
 
 ## 8. Data licenses and attribution
