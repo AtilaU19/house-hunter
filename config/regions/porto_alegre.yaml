@@ -9,14 +9,13 @@ country: BR
 bbox: [-30.27, -51.31, -29.93, -51.01]
 
 # Official neighborhood boundaries, used to assign the neighborhood from the
-# coordinates instead of trusting the one written in the listing.
+# coordinates instead of trusting the one written in the listing: the limits of
+# Law 12,112/2016, published by the city as a zipped shapefile.
 neighborhoods:
-  source: osm_overpass
-  # OpenStreetMap administrative boundaries (ODbL). admin_level 10 holds the
-  # neighborhoods (bairros) inside the municipality (admin_level 8).
-  area_name: Porto Alegre
-  area_admin_level: 8
-  admin_level: 10
+  source: shapefile_zip
+  url: https://dadosabertos.poa.br/dataset/a7172700-e0e2-4797-bf4a-12f658828568/resource/1de9991b-ae77-4359-a0cc-daf82fdf1896/download/bairros_lc12112_16.zip
+  name_field: NOME
+  license: CC BY (Prefeitura de Porto Alegre, dadosabertos.poa.br)
 
 # Flood layers. Distances are measured from each property to each layer.
 flood_layers:
@@ -30,10 +29,17 @@ flood_dataset:
   name: UFRGS/IPH flood mapping, version 1.4
   url: https://zenodo.org/records/14617475
   license: CC BY 4.0
-  # Layer names inside the dataset are filled in when the flood step is built.
-  layers: {observed_2024: null, simulation_5_3m: null}
+  # A GeoPackage of about 220 MB, downloaded once into data_dir/layers.
+  download_url: https://zenodo.org/api/records/14617475/files/cheias_rhguaiba_2024_db_v14.gpkg/content
+  file: cheias_rhguaiba_2024_db_v14.gpkg
+  layers:
+    # Area directly affected, from the water and mud observed on 2024-05-06/08.
+    observed_2024: analise_ada_inundacao_20240506
+    # Hydrostatic simulation of the 2024 peak level (5.30 m).
+    simulation_5_3m: poa_inundacao_2024_530cm
 
-# Other public datasets used by later steps.
+# Other public datasets used by later steps. The portal's robots.txt disallows
+# its /api/ (the datastore), so later steps read the published files instead.
 open_data:
   itbi_sales:
     description: Property transfer tax (ITBI) records, used as a real-sale price reference

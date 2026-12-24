@@ -162,6 +162,44 @@ def urllib_transport(
     return RawResponse(status, url, hdrs, body)
 
 
+# (url, headers, timeout, destination, max_bytes) -> response without body;
+# a 200 body is written to the destination file.
+Downloader = Callable[[str, dict[str, str], float, Path, int], RawResponse]
+DEFAULT_MAX_DOWNLOAD_BYTES = 2 * 1024**3
+
+
+def urllib_downloader(
+    url: str, headers: dict[str, str], timeout: float, dest: Path, max_bytes: int
+) -> RawResponse:
+    """Stream a response body to a file (only for status 200)."""
+    request = urllib.request.Request(url, headers=headers, method="GET")
+    try:
+        try:
+            response = _OPENER.open(request, timeout=timeout)
+        except urllib.error.HTTPError as exc:
+            response = exc
+        with response:
+            status = response.status if hasattr(response, "status") else response.code
+            hdrs = {k.lower(): v for k, v in response.headers.items()}
+            if status != 200:
+                return RawResponse(status, url, hdrs, response.read(200_000))
+            written = 0
+            with open(dest, "wb") as out:
+                while chunk := response.read(1024 * 1024):
+                    written += len(chunk)
+                    if written > max_bytes:
+                        raise FetchError(f"{url}: larger than {max_bytes} bytes")
+                    out.write(chunk)
+                out.flush()
+                os.fsync(out.fileno())
+            expected = hdrs.get("content-length", "")
+            if expected.isdigit() and int(expected) != written:
+                raise FetchError(f"{url}: incomplete download ({written} of {expected} bytes)")
+    except (OSError, http.client.HTTPException, ValueError) as exc:
+        raise FetchError(f"{url}: {getattr(exc, 'reason', None) or exc!r}") from exc
+    return RawResponse(status, url, hdrs, b"")
+
+
 def utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -193,6 +231,7 @@ class PoliteClient:
     cache_max_age: timedelta = timedelta(hours=24)
     contact: str = ""
     transport: Transport = urllib_transport
+    downloader: Downloader = urllib_downloader
     clock: Callable[[], float] = time.monotonic
     sleep: Callable[[float], None] = time.sleep
     now: Callable[[], datetime] = utc_now
@@ -239,6 +278,39 @@ class PoliteClient:
             return self._get(
                 url, age if cache else timedelta(0), store=cache, follow=follow_redirects
             )
+
+    def download(
+        self, url: str, dest: Path, *, max_bytes: int = DEFAULT_MAX_DOWNLOAD_BYTES
+    ) -> Path:
+        """Download a (large) public file to ``dest`` with the same rules as
+        get(): robots.txt, pause, block detection, request cap, redirects
+        checked hop by hop. The file appears only when complete."""
+        dest = Path(dest)
+        part = dest.with_name(dest.name + ".part")
+        with self._lock:
+            target = url
+            try:
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                for _ in range(self.max_redirects + 1):
+                    raw = self._fetch(target, check_robots=True, sink=part, sink_max=max_bytes)
+                    location = raw.headers.get("location")
+                    if raw.status in REDIRECT_STATUSES and location:
+                        target = urljoin(target, location)
+                        continue
+                    break
+                else:
+                    raise FetchError(f"{url}: more than {self.max_redirects} redirects")
+                if raw.status != 200:
+                    raise FetchError(f"{url}: HTTP {raw.status}")
+                os.replace(part, dest)
+            except OSError as exc:  # disk full, no permission, a file in the way
+                raise FetchError(f"cannot write {dest}: {exc}") from exc
+            finally:
+                try:
+                    part.unlink(missing_ok=True)
+                except OSError:
+                    pass
+        return dest
 
     def mark_blocked(self, url_or_host: str, reason: str) -> None:
         """Let a collector report a block it detected itself (e.g. a login wall)."""
@@ -310,7 +382,14 @@ class PoliteClient:
                 log.warning("could not cache %s: %s", url, exc)
         return response
 
-    def _fetch(self, url: str, *, check_robots: bool) -> RawResponse:
+    def _fetch(
+        self,
+        url: str,
+        *,
+        check_robots: bool,
+        sink: Path | None = None,
+        sink_max: int = DEFAULT_MAX_DOWNLOAD_BYTES,
+    ) -> RawResponse:
         origin, host = self._split(url)
         state = self._host(host)
         if state.blocked:
@@ -321,20 +400,25 @@ class PoliteClient:
             raise BudgetExhausted(f"{host}: request cap of {self.max_requests_per_host} reached")
         self._wait(state)
         state.requests += 1
+        headers = {"User-Agent": self.user_agent, "Accept-Language": "pt-BR,pt;q=0.9,en;q=0.5"}
         try:
-            raw = self.transport(
-                url,
-                {"User-Agent": self.user_agent, "Accept-Language": "pt-BR,pt;q=0.9,en;q=0.5"},
-                self.timeout,
-                self.max_bytes,
-            )
+            if sink is None:
+                raw = self.transport(url, headers, self.timeout, self.max_bytes)
+            else:
+                raw = self.downloader(url, headers, self.timeout, sink, sink_max)
         finally:
             state.last_request = self.clock()
         if raw.status in BLOCK_STATUSES:
             state.blocked = f"HTTP {raw.status} on {url}"
             raise Blocked(f"{host} answered HTTP {raw.status}; stopping this site for the run")
         if raw.status not in REDIRECT_STATUSES:
-            marker = looks_blocked(raw.body)
+            body = raw.body
+            if sink is not None and raw.status == 200 and sink.exists():
+                # Whatever type the server declares: a challenge page saved as
+                # the file is still a block (binary files never match).
+                with open(sink, "rb") as head:
+                    body = head.read(200_000)
+            marker = looks_blocked(body)
             if marker:
                 state.blocked = f"verification page on {url}"
                 raise Blocked(

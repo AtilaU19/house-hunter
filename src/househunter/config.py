@@ -293,6 +293,28 @@ def load_region(path: Path, problems: list[str]) -> Region | None:
         problems.append(f"{where}: id '{region_id}' must match the file name '{path.stem}'")
     if not name:
         problems.append(f"{where}: 'name' is required")
+    neighborhoods = _mapping(data.get("neighborhoods"), f"{where}: neighborhoods", problems)
+    if neighborhoods:
+        if neighborhoods.get("source") != "shapefile_zip":
+            problems.append(f"{where}: neighborhoods.source must be 'shapefile_zip'")
+        if not str(neighborhoods.get("url", "")).startswith("https://"):
+            problems.append(f"{where}: neighborhoods.url must be an https URL")
+        if not _text(
+            neighborhoods.get("name_field"), f"{where}: neighborhoods.name_field", problems
+        ):
+            problems.append(f"{where}: neighborhoods.name_field is required")
+    dataset = _mapping(data.get("flood_dataset"), f"{where}: flood_dataset", problems)
+    if dataset:
+        if not str(dataset.get("download_url", "")).startswith("https://"):
+            problems.append(f"{where}: flood_dataset.download_url must be an https URL")
+        file_name = _text(dataset.get("file"), f"{where}: flood_dataset.file", problems)
+        if not file_name or not re.fullmatch(r"[\w.-]+\.gpkg", file_name):
+            problems.append(f"{where}: flood_dataset.file must be a plain .gpkg file name")
+        mapped = _mapping(dataset.get("layers"), f"{where}: flood_dataset.layers", problems)
+        if set(mapped) != set(layers):
+            problems.append(f"{where}: flood_dataset.layers must name a table for each flood layer")
+        elif not all(isinstance(v, str) and v.strip() for v in mapped.values()):
+            problems.append(f"{where}: flood_dataset.layers values must be table names")
     sources = _names(data.get("sources"), f"{where}: sources", problems)
     settings: dict[str, dict[str, str]] = {}
     for site, values in _mapping(
@@ -311,9 +333,9 @@ def load_region(path: Path, problems: list[str]) -> Region | None:
         name=name or "",
         country=_text(data.get("country"), f"{where}: country", problems) or "",
         bbox=tuple(float(v) for v in bbox),
-        neighborhoods=_mapping(data.get("neighborhoods"), f"{where}: neighborhoods", problems),
+        neighborhoods=neighborhoods,
         flood_layers=layers,
-        flood_dataset=_mapping(data.get("flood_dataset"), f"{where}: flood_dataset", problems),
+        flood_dataset=dataset,
         open_data=_mapping(data.get("open_data"), f"{where}: open_data", problems),
         sources=sources,
         attribution=_names(data.get("attribution"), f"{where}: attribution", problems),

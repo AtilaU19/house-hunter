@@ -21,8 +21,10 @@ from typing import Any
 
 from househunter.models import PRICE_FIELDS, Listing
 
-SCHEMA_VERSION = 3
-_TABLES = frozenset({"meta", "runs", "listings", "observations", "details", "groups"})
+SCHEMA_VERSION = 4
+_TABLES = frozenset(
+    {"meta", "runs", "listings", "observations", "details", "groups", "locations", "flood"}
+)
 
 # What each listing page said (stage 3). One row per listing, replaced on each
 # read. Added in schema 2.
@@ -49,6 +51,25 @@ CREATE TABLE groups (
 );
 CREATE INDEX groups_group ON groups (group_id);
 """
+# Where each listing is (stage 5): the coordinates used, the official
+# neighborhood they fall in, and the distance to each flood layer. Replaced on
+# each run. Added in schema 4.
+_PLACES = """
+CREATE TABLE locations (
+    key TEXT PRIMARY KEY REFERENCES listings(key),
+    lat REAL,
+    lon REAL,
+    neighborhood TEXT,
+    located_at TEXT NOT NULL
+);
+CREATE TABLE flood (
+    key TEXT NOT NULL REFERENCES listings(key),
+    layer TEXT NOT NULL,
+    distance_m REAL,
+    computed_at TEXT NOT NULL,
+    PRIMARY KEY (key, layer)
+);
+"""
 # Upgrades from each older schema, applied in order, each in one transaction.
 _UPGRADES = {
     1: (
@@ -60,6 +81,11 @@ _UPGRADES = {
         "BEGIN;\n"
         + _GROUPS
         + "UPDATE meta SET value = '3' WHERE key = 'schema_version';\nCOMMIT;\n"
+    ),
+    3: (
+        "BEGIN;\n"
+        + _PLACES
+        + "UPDATE meta SET value = '4' WHERE key = 'schema_version';\nCOMMIT;\n"
     ),
 }
 
@@ -134,6 +160,7 @@ CREATE TABLE observations (
 );
 {details}
 {groups}
+{places}
 INSERT INTO meta (key, value) VALUES ('schema_version', '{version}');
 COMMIT;
 """
@@ -215,7 +242,9 @@ class StateStore:
             # never tables without a schema version.
             try:
                 self._db.executescript(
-                    _SCHEMA.format(version=SCHEMA_VERSION, details=_DETAILS, groups=_GROUPS)
+                    _SCHEMA.format(
+                        version=SCHEMA_VERSION, details=_DETAILS, groups=_GROUPS, places=_PLACES
+                    )
                 )
             except sqlite3.Error:
                 if self._db.in_transaction:
@@ -528,6 +557,37 @@ class StateStore:
             )
             entry["keys"].append(row["key"])
         return list(found.values())
+
+    # -- places (stage 5) --------------------------------------------------------
+
+    def save_location(
+        self, key: str, lat: float | None, lon: float | None, neighborhood: str | None
+    ) -> None:
+        with self._tx() as db:
+            db.execute(
+                "INSERT OR REPLACE INTO locations (key, lat, lon, neighborhood, located_at) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (key, lat, lon, neighborhood, self._stamp()),
+            )
+
+    def location(self, key: str) -> dict[str, Any] | None:
+        row = self._db.execute("SELECT * FROM locations WHERE key = ?", (key,)).fetchone()
+        return dict(row) if row else None
+
+    def save_flood(self, key: str, distances: dict[str, float | None]) -> None:
+        """Distances in meters to each flood layer (None: farther than measured).
+        An empty mapping clears them (unknown). Replaces the previous ones."""
+        now = self._stamp()
+        with self._tx() as db:
+            db.execute("DELETE FROM flood WHERE key = ?", (key,))
+            db.executemany(
+                "INSERT INTO flood (key, layer, distance_m, computed_at) VALUES (?, ?, ?, ?)",
+                [(key, layer, d, now) for layer, d in distances.items()],
+            )
+
+    def flood(self, key: str) -> dict[str, float | None]:
+        rows = self._db.execute("SELECT layer, distance_m FROM flood WHERE key = ?", (key,))
+        return {r[0]: r[1] for r in rows}
 
     def price_history(self, key: str) -> list[tuple[str, dict[str, float | None]]]:
         """Observed prices over time, one entry per change (first sighting included)."""

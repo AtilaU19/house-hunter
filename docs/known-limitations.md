@@ -122,6 +122,27 @@ by text with every listing).
 building on several sites make grouping take tens of seconds, since every pair
 is compared.
 
+## Location and flood (`src/househunter/places.py`)
+
+**L31. No geocoding.** Nominatim's robots.txt disallows `/search` and
+Overpass's disallows `/api/`, so neither is used. A listing without coordinates
+stays without neighborhood and flood distance ("to confirm").
+*Fix:* a geocoding service whose terms and robots.txt allow automated use, or
+an address layer from the city's open data.
+
+**L32. Site coordinates are trusted.** Some sites place a listing at the
+street or neighborhood center rather than the building; such a point can fall
+in a neighboring official neighborhood. Nothing tells the two cases apart.
+
+**L33. Flood distances are measured up to 20 km**; farther is recorded as
+"farther than 20 km". The layers are estimates (see the README).
+
+**L34. Layers are downloaded once and never refreshed.** The flood GeoPackage
+is about 220 MB. To refresh a layer, delete its file in `data_dir/layers`.
+
+**L35. No elevation.** The roadmap's elevation item was not done; the flood
+layers already encode the terrain for the two scenarios used.
+
 ## Review gate (`.claude/skills/commit-review/`)
 
 **L9. The gate has no automated tests.** It was checked by hand against scratch

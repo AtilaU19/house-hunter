@@ -53,6 +53,9 @@ cp config/example.yaml config/local.yaml   # edit it with your own criteria
 still fits the search (description, the site's feature list, fees) and extracts
 features from the text. `house-hunter dedup` finds which listings are the same
 property (on several sites, or twice on one) and which share a building.
+`house-hunter locate` places each listing in its official neighborhood from its
+coordinates, and `house-hunter flood` measures its distance to each flood layer
+(both download their public layers once into `data_dir/layers`).
 `house-hunter status` shows how many listings are
 active or gone and the latest collection runs.
 
@@ -127,7 +130,7 @@ variable named in `output.credentials_env`.
 | 2 | First collectors (Guarida, Auxiliadora), rent searches ✅ |
 | 3 | Reading each listing into structured fields ✅ |
 | 4 | Duplicate detection ✅ |
-| 5 | Geocoding, official neighborhood, flood layers, elevation |
+| 5 | Official neighborhood and distance to flood layers ✅ |
 | 6 | Access to places, price reference and score |
 | 7 | Google Sheets output that preserves your columns, plus `.xlsx` |
 | 8 | Interactive map inside the sheet (Apps Script + Leaflet) |
@@ -141,10 +144,16 @@ Known limitations, kept for later fixes, are listed in
 The example region uses public data only, downloaded at run time and never
 stored in this repository:
 
-- Map data © OpenStreetMap contributors, ODbL. Geocoding through Nominatim,
-  limited to one request per second as its usage policy requires.
+- Official neighborhood limits (Law 12,112/2016): Prefeitura de Porto Alegre,
+  CC BY (<https://dadosabertos.poa.br>).
 - Flood layers: UFRGS/IPH flood mapping v1.4, CC BY 4.0
-  (<https://zenodo.org/records/14617475>).
+  (<https://zenodo.org/records/14617475>): the area directly affected in May
+  2024 and the hydrostatic simulation of the 5.30 m peak.
+- Map data © OpenStreetMap contributors, ODbL (map tiles, from stage 8).
+
+There is no geocoding: the listings of both sites carry coordinates, and the
+public Nominatim service disallows automated search in its robots.txt. A
+listing without coordinates gets no neighborhood and no flood distance.
 - Open data from the city of Porto Alegre (<https://dadosabertos.poa.br>).
 
 Flood distances and transit times are estimates. Always confirm on site.

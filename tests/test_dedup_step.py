@@ -72,12 +72,13 @@ def test_page_values_are_used_for_grouping(tmp_path):
     assert outcome.joined == 1
 
 
-def test_schema_2_database_is_upgraded_to_3(tmp_path):
+def test_schema_2_database_is_upgraded(tmp_path):
     path = tmp_path / "s.sqlite"
     with StateStore(path) as store:
         seed(store, listing("guarida", "1"))
     db = sqlite3.connect(path)
-    db.execute("DROP TABLE groups")
+    for table in ("groups", "locations", "flood"):  # added after schema 2
+        db.execute(f"DROP TABLE {table}")
     db.execute("UPDATE meta SET value = '2' WHERE key = 'schema_version'")
     db.commit()
     db.close()

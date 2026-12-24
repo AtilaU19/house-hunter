@@ -131,6 +131,28 @@ comparados por texto com todos).
 anúncios de um prédio em vários sites fazem o agrupamento levar dezenas de
 segundos, porque cada par é comparado.
 
+## Localização e enchente (`src/househunter/places.py`)
+
+**L31. Sem geocodificação.** O robots.txt do Nominatim proíbe `/search` e o do
+Overpass proíbe `/api/`, então nenhum dos dois é usado. Um anúncio sem
+coordenadas fica sem bairro e sem distância da enchente ("a confirmar").
+*Correção:* um serviço de geocodificação cujos termos e robots.txt permitam uso
+automatizado, ou uma camada de endereços dos dados abertos da prefeitura.
+
+**L32. As coordenadas dos sites são aceitas como estão.** Alguns sites põem o
+anúncio no centro da rua ou do bairro, não no prédio; esse ponto pode cair num
+bairro oficial vizinho. Nada distingue os dois casos.
+
+**L33. As distâncias da enchente são medidas até 20 km**; mais longe fica
+registrado como "mais de 20 km". As camadas são estimativas (veja o README).
+
+**L34. As camadas são baixadas uma vez e nunca atualizadas.** O GeoPackage da
+enchente tem cerca de 220 MB. Para atualizar uma camada, apague o arquivo dela
+em `data_dir/layers`.
+
+**L35. Sem altitude.** O item de altitude do roteiro não foi feito; as camadas
+de enchente já embutem o terreno nos dois cenários usados.
+
 ## Gate de revisão (`.claude/skills/commit-review/`)
 
 **L9. O gate não tem testes automatizados.** Foi conferido à mão em

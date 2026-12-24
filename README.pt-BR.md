@@ -56,7 +56,10 @@ cp config/example.yaml config/local.yaml   # edite com os seus critérios
 ainda serve para a busca (descrição, lista de características do site, taxas) e
 extrai as características do texto. `house-hunter dedup` descobre quais anúncios
 são o mesmo imóvel (em vários sites, ou duas vezes no mesmo) e quais ficam no
-mesmo prédio. `house-hunter status` mostra quantos imóveis
+mesmo prédio. `house-hunter locate` põe cada anúncio no seu bairro oficial a
+partir das coordenadas, e `house-hunter flood` mede a distância dele a cada
+camada de enchente (os dois baixam uma vez as camadas públicas para
+`data_dir/layers`). `house-hunter status` mostra quantos imóveis
 estão ativos ou saíram do ar e as últimas rodadas de coleta.
 
 ## Coletores
@@ -133,7 +136,7 @@ ambiente indicada em `output.credentials_env`.
 | 2 | Primeiros coletores (Guarida, Auxiliadora), buscas de aluguel ✅ |
 | 3 | Leitura de cada anúncio em campos estruturados ✅ |
 | 4 | Remoção de repetidos ✅ |
-| 5 | Localização, bairro oficial, camadas de enchente, altitude |
+| 5 | Bairro oficial e distância às camadas de enchente ✅ |
 | 6 | Acesso aos locais, referência de preço e score |
 | 7 | Planilha do Google que preserva as suas colunas, e `.xlsx` |
 | 8 | Mapa interativo dentro da planilha (Apps Script + Leaflet) |
@@ -147,10 +150,17 @@ As limitações conhecidas, guardadas para correção posterior, estão em
 A região de exemplo usa só dados públicos, baixados na hora de rodar e nunca
 guardados neste repositório:
 
-- Dados de mapa © colaboradores do OpenStreetMap, ODbL. Geocodificação pelo
-  Nominatim, limitada a uma requisição por segundo, como pede a política de uso.
+- Limites oficiais dos bairros (Lei 12.112/2016): Prefeitura de Porto Alegre,
+  CC BY (<https://dadosabertos.poa.br>).
 - Camadas de enchente: mapeamento UFRGS/IPH v1.4, CC BY 4.0
-  (<https://zenodo.org/records/14617475>).
+  (<https://zenodo.org/records/14617475>): a área diretamente afetada em maio de
+  2024 e a simulação hidrostática do pico de 5,30 m.
+- Dados de mapa © colaboradores do OpenStreetMap, ODbL (fundo do mapa, a partir
+  da etapa 8).
+
+Não há geocodificação: os anúncios dos dois sites trazem coordenadas, e o
+serviço público Nominatim proíbe busca automatizada no robots.txt. Um anúncio
+sem coordenadas fica sem bairro e sem distância da enchente.
 - Dados abertos da Prefeitura de Porto Alegre (<https://dadosabertos.poa.br>).
 
 As distâncias da enchente e os tempos de ônibus são estimativas. Confirme

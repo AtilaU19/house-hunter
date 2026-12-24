@@ -70,8 +70,8 @@ def test_schema_1_database_is_upgraded_in_place(tmp_path):
     with StateStore(path, now=Clock()) as store:
         seed(store, ad())
     db = sqlite3.connect(path)
-    db.execute("DROP TABLE details")
-    db.execute("DROP TABLE groups")
+    for table in ("details", "groups", "locations", "flood"):  # added after schema 1
+        db.execute(f"DROP TABLE {table}")
     db.execute("UPDATE meta SET value = '1' WHERE key = 'schema_version'")
     db.commit()
     db.close()
@@ -88,7 +88,7 @@ def test_schema_1_database_is_upgraded_in_place(tmp_path):
     db = sqlite3.connect(path)
     version = db.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()[0]
     db.close()
-    assert version == str(SCHEMA_VERSION) == "3"
+    assert version == str(SCHEMA_VERSION)
 
 
 def test_details_round_trip_and_removed_marks_gone(tmp_path):

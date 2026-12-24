@@ -1,0 +1,246 @@
+"""Location steps (stage 5): official neighborhood and distance to flood layers.
+
+Both use the listing's coordinates as the site published them (search results,
+or the listing page when the results had none). A listing without coordinates
+gets no neighborhood and no flood distance: they stay "to confirm", never
+guessed from the neighborhood written in the listing.
+
+Layers are public files downloaded once into ``data_dir/layers`` through the
+polite client (robots.txt, pause, honest User-Agent): the region file says
+where they are.
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+from househunter.config import Config
+from househunter.http import PoliteClient, client_from_config
+from househunter.layers import Feature, LayerError, LayerIndex, list_layers, read_layer
+from househunter.read import current
+from househunter.shapefile import group_by_name, read_shapefile_zip
+from househunter.state import StateStore
+
+# Flood distances are measured up to this far; beyond it they are recorded as
+# None ("farther than this"), which no threshold needs to tell apart. A listing
+# without coordinates gets no row at all: its distance is unknown.
+MAX_FLOOD_DISTANCE_M = 20_000.0
+_SMALL_WORDS = {"da", "das", "de", "do", "dos", "e"}
+_ABBREVIATIONS = {
+    "cel": "coronel",
+    "gen": "general",
+    "dr": "doutor",
+    "sta": "santa",
+    "sto": "santo",
+}
+
+
+def name_key(name: str) -> str:
+    """How neighborhood names are compared: case, accents, spaces, dots and
+    common abbreviations do not matter ("CEL. APARICIO BORGES" equals
+    "Coronel Aparício Borges")."""
+    plain = unicodedata.normalize("NFKD", name)
+    plain = "".join(c for c in plain if not unicodedata.combining(c)).casefold()
+    words = re.findall(r"[a-z0-9]+", plain)
+    return " ".join(_ABBREVIATIONS.get(w, w) for w in words)
+
+
+def display_name(name: str) -> str:
+    """ "VILA  ASSUNÇÃO" -> "Vila Assunção"; "PASSO DA AREIA" -> "Passo da Areia"."""
+    words = name.split()
+    shown = []
+    for i, word in enumerate(words):
+        lower = word.lower()
+        shown.append(lower if i > 0 and lower in _SMALL_WORDS else lower.capitalize())
+    return " ".join(shown)
+
+
+def layers_dir(cfg: Config) -> Path:
+    return cfg.data_dir / "layers"
+
+
+def neighborhoods_file(cfg: Config) -> Path:
+    return layers_dir(cfg) / f"{cfg.region.id}-neighborhoods.zip"
+
+
+def flood_file(cfg: Config) -> Path:
+    return layers_dir(cfg) / str(cfg.region.flood_dataset["file"])
+
+
+def ensure(
+    path: Path,
+    url: str,
+    client: PoliteClient,
+    report: Callable[[str], None],
+    check: Callable[[Path], object],
+) -> Path:
+    """The layer file, downloaded once. A new download that ``check`` cannot
+    read is deleted, so a bad file never stays; an existing file that cannot
+    be read says how to get a fresh copy."""
+    if not path.exists():
+        report(f"downloading {url} (once) into {path} ...")
+        client.download(url, path)
+        try:
+            check(path)
+        except (LayerError, OSError) as exc:
+            path.unlink(missing_ok=True)
+            raise LayerError(f"the downloaded file is not a usable layer: {exc}") from exc
+        return path
+    try:
+        check(path)
+    except (LayerError, OSError) as exc:
+        raise LayerError(f"{exc} (delete {path} to download it again)") from exc
+    return path
+
+
+def load_neighborhoods(cfg: Config, path: Path) -> tuple[LayerIndex, dict[str, str]]:
+    """The neighborhood index and, for each official name, its display name."""
+    field = str(cfg.region.neighborhoods["name_field"])
+    features = read_shapefile_zip(path, name_field=field)
+    joined = group_by_name(features, field)
+    named = [
+        Feature({"name": name}, feature.polygons, feature.box) for name, feature in joined.items()
+    ]
+    return LayerIndex(named), {name: display_name(name) for name in joined}
+
+
+@dataclass(frozen=True)
+class LocateOutcome:
+    listings: int
+    located: int
+    without_coordinates: int
+    outside: int  # coordinates in no official neighborhood
+    unknown_config_names: tuple[str, ...]  # configured names that are not official
+
+    def message(self) -> str:
+        text = (
+            f"{self.located} of {self.listings} active listings placed in an official "
+            f"neighborhood; {self.without_coordinates} without coordinates; "
+            f"{self.outside} outside every neighborhood"
+        )
+        if self.unknown_config_names:
+            text += "; not an official neighborhood name (check the configuration): " + ", ".join(
+                self.unknown_config_names
+            )
+        return text
+
+
+def run_locate(
+    cfg: Config,
+    *,
+    client: PoliteClient | None = None,
+    store: StateStore | None = None,
+    report: Callable[[str], None] = print,
+) -> LocateOutcome:
+    if not cfg.region.neighborhoods:
+        raise ValueError(f"region {cfg.region.id} has no neighborhood layer")
+    client = client or client_from_config(cfg)
+    field = str(cfg.region.neighborhoods["name_field"])
+    path = ensure(
+        neighborhoods_file(cfg),
+        str(cfg.region.neighborhoods["url"]),
+        client,
+        report,
+        lambda p: read_shapefile_zip(p, name_field=field),
+    )
+    index, shown = load_neighborhoods(cfg, path)
+    if not shown:
+        raise LayerError(f"{path} has no named neighborhood polygons")
+    official = {name_key(name) for name in shown}
+    configured = [n for tier in cfg.tiers for n in tier.neighborhoods]
+    configured += list(cfg.excluded_neighborhoods)
+    unknown = tuple(sorted({n for n in configured if name_key(n) not in official}))
+    own_store = store is None
+    store = store or StateStore(cfg.data_dir / "state.sqlite")
+    located = without = outside = 0
+    try:
+        listings = store.active()
+        for listing in listings:
+            here = current(listing, store.details(listing.key))
+            neighborhood = None
+            if here.lat is None or here.lon is None:
+                without += 1
+            else:
+                inside = index.containing(here.lat, here.lon)
+                if inside:
+                    neighborhood = shown[str(inside[0].attributes["name"])]
+                    located += 1
+                else:
+                    outside += 1
+            store.save_location(listing.key, here.lat, here.lon, neighborhood)
+        outcome = LocateOutcome(len(listings), located, without, outside, unknown)
+        report(outcome.message())
+        return outcome
+    finally:
+        if own_store:
+            store.close()
+
+
+@dataclass(frozen=True)
+class FloodOutcome:
+    listings: int
+    measured: int
+    without_coordinates: int
+
+    def message(self) -> str:
+        return (
+            f"flood distances measured for {self.measured} of {self.listings} active "
+            f"listings; {self.without_coordinates} without coordinates"
+        )
+
+
+def run_flood(
+    cfg: Config,
+    *,
+    client: PoliteClient | None = None,
+    store: StateStore | None = None,
+    report: Callable[[str], None] = print,
+) -> FloodOutcome:
+    dataset = cfg.region.flood_dataset
+    if not dataset or not dataset.get("layers"):
+        raise ValueError(f"region {cfg.region.id} has no flood dataset")
+    client = client or client_from_config(cfg)
+    tables = {layer: str(table) for layer, table in dict(dataset["layers"]).items()}
+
+    def check(p: Path) -> None:
+        missing = set(tables.values()) - set(list_layers(p))
+        if missing:
+            raise LayerError(f"{p} has no layer {', '.join(sorted(missing))}")
+
+    path = ensure(flood_file(cfg), str(dataset["download_url"]), client, report, check)
+    indexes = {}
+    for layer, table in tables.items():
+        index = LayerIndex(read_layer(path, table))
+        if not len(index):
+            # An empty layer would make every listing "far from the flood".
+            raise LayerError(f"flood layer {table} in {path} has no polygons")
+        indexes[layer] = index
+    own_store = store is None
+    store = store or StateStore(cfg.data_dir / "state.sqlite")
+    measured = without = 0
+    try:
+        listings = store.active()
+        for listing in listings:
+            here = current(listing, store.details(listing.key))
+            if here.lat is None or here.lon is None:
+                without += 1
+                store.save_flood(listing.key, {})  # no row: unknown, to confirm
+                continue
+            store.save_flood(
+                listing.key,
+                {
+                    layer: index.nearest_distance_m(here.lat, here.lon, MAX_FLOOD_DISTANCE_M)
+                    for layer, index in indexes.items()
+                },
+            )
+            measured += 1
+        outcome = FloodOutcome(len(listings), measured, without)
+        report(outcome.message())
+        return outcome
+    finally:
+        if own_store:
+            store.close()

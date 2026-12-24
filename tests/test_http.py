@@ -435,3 +435,99 @@ def test_very_long_crawl_delay_skips_the_site():
     with pytest.raises(Disallowed, match="Crawl-delay of 86400"):
         client(web).get("https://a.org/1")
     assert web.slept == [] and len(web.calls) == 1
+
+
+# -- downloads -----------------------------------------------------------------
+
+
+def fake_downloader(files):
+    def download(url, headers, timeout, dest, max_bytes):
+        item = files.get(url)
+        if isinstance(item, RawResponse):
+            return item
+        if item is None:
+            return RawResponse(404, url, {}, b"")
+        dest.write_bytes(item)
+        return RawResponse(200, url, {"content-type": "application/octet-stream"}, b"")
+
+    return download
+
+
+def test_download_follows_robots_pause_and_redirects(tmp_path):
+    web = FakeWeb({"https://a.org/robots.txt": b"User-agent: *\nDisallow: /private/\n"})
+    files = {
+        "https://a.org/f": RawResponse(302, "https://a.org/f", {"location": "/files/x.gpkg"}, b""),
+        "https://a.org/files/x.gpkg": b"SQLite format 3\x00 data",
+    }
+    c = client(web, downloader=fake_downloader(files))
+    path = c.download("https://a.org/f", tmp_path / "layers" / "x.gpkg")
+    assert path.read_bytes().startswith(b"SQLite")
+    assert not list(tmp_path.rglob("*.part"))
+    with pytest.raises(Disallowed):
+        c.download("https://a.org/private/y", tmp_path / "y")
+    assert not (tmp_path / "y").exists()
+
+
+def test_failed_download_leaves_no_file(tmp_path):
+    web = FakeWeb({"https://a.org/robots.txt": ROBOTS_OK})
+    c = client(web, downloader=fake_downloader({}))
+    with pytest.raises(FetchError, match="404"):
+        c.download("https://a.org/missing", tmp_path / "m")
+    assert not (tmp_path / "m").exists() and not list(tmp_path.glob("*.part"))
+
+
+def test_download_of_a_verification_page_is_a_block(tmp_path):
+    web = FakeWeb({"https://a.org/robots.txt": ROBOTS_OK})
+
+    def download(url, headers, timeout, dest, max_bytes):
+        dest.write_bytes(b"<title>Just a moment...</title>")
+        return RawResponse(200, url, {"content-type": "text/html"}, b"")
+
+    c = client(web, downloader=download)
+    with pytest.raises(Blocked):
+        c.download("https://a.org/f", tmp_path / "f")
+    assert not (tmp_path / "f").exists()
+
+
+def test_challenge_page_saved_as_a_binary_file_is_still_a_block(tmp_path):
+    web = FakeWeb({"https://a.org/robots.txt": ROBOTS_OK})
+
+    def download(url, headers, timeout, dest, max_bytes):
+        dest.write_bytes(b"<html><title>Just a moment...</title></html>")
+        return RawResponse(200, url, {"content-type": "application/octet-stream"}, b"")
+
+    with pytest.raises(Blocked):
+        client(web, downloader=download).download("https://a.org/f", tmp_path / "f")
+    assert not (tmp_path / "f").exists()
+
+
+def test_truncated_download_is_rejected(tmp_path, monkeypatch):
+    from househunter import http as hh_http
+
+    class Short:
+        status = 200
+        headers = {"Content-Length": "1000"}
+
+        def __init__(self):
+            self.chunks = [b"x" * 300]
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self, n=-1):
+            return self.chunks.pop() if self.chunks else b""
+
+    monkeypatch.setattr(hh_http._OPENER, "open", lambda *a, **k: Short())
+    with pytest.raises(FetchError, match="incomplete download"):
+        hh_http.urllib_downloader("https://a.org/f", {}, 1.0, tmp_path / "f.part", 10_000)
+
+
+def test_download_into_an_unwritable_place_is_a_fetch_error(tmp_path):
+    (tmp_path / "layers").write_text("a file where a folder should be")
+    web = FakeWeb({"https://a.org/robots.txt": ROBOTS_OK})
+    c = client(web, downloader=fake_downloader({"https://a.org/f": b"data"}))
+    with pytest.raises(FetchError, match="cannot write"):
+        c.download("https://a.org/f", tmp_path / "layers" / "f")

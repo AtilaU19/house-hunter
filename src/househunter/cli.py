@@ -15,6 +15,9 @@ from househunter import __version__
 from househunter.collect import run_collection
 from househunter.config import Config, ConfigError, load_config
 from househunter.dedup_step import run_dedup
+from househunter.http import FetchError
+from househunter.layers import LayerError
+from househunter.places import run_flood, run_locate
 from househunter.read import run_read
 from househunter.state import StateError, StateStore
 
@@ -22,8 +25,6 @@ DEFAULT_CONFIG = Path("config/local.yaml")
 
 # step name -> (help text, plan stage that implements it)
 PLANNED_STEPS = {
-    "locate": ("geocode and assign the official neighborhood", 5),
-    "flood": ("measure distances to the region's flood layers", 5),
     "places": ("compute access to the configured places", 6),
     "score": ("apply filters and compute the score", 6),
     "sheet": ("update the Google Sheet (or write the .xlsx file)", 7),
@@ -91,6 +92,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--source", action="append", metavar="SITE", help="read only this site (repeatable)"
     )
     sub.add_parser("dedup", help="find which listings are the same property")
+    sub.add_parser("locate", help="place each listing in its official neighborhood")
+    sub.add_parser("flood", help="measure each listing's distance to the flood layers")
     collect = sub.add_parser("collect", help="collect listings from each configured site")
     collect.add_argument(
         "--source",
@@ -129,6 +132,17 @@ def main(argv: list[str] | None = None) -> int:
         return _collect(cfg, args.source)
     if args.command == "read":
         return _read(cfg, args.source)
+    if args.command in ("locate", "flood"):
+        step = run_locate if args.command == "locate" else run_flood
+        try:
+            step(cfg)
+        except (ValueError, LayerError, FetchError, OSError) as exc:
+            print(exc, file=sys.stderr)
+            return 1
+        except (StateError, sqlite3.Error) as exc:
+            print(f"Cannot use the state database: {exc}", file=sys.stderr)
+            return 1
+        return 0
     if args.command == "dedup":
         try:
             run_dedup(cfg)

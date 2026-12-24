@@ -1,0 +1,222 @@
+"""Stage 5: the locate and flood steps with invented layers.
+
+Builders come from the layer tests: a zipped shapefile in a local Transverse
+Mercator projection and a GeoPackage with two flood layers.
+"""
+
+from __future__ import annotations
+
+import shutil
+from dataclasses import replace
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+from test_layers import _gpkg_blob, _make_gpkg, _ring, _wkb_polygon
+from test_shapefile import LAT0, LON0, _projected_neighborhoods, _zip
+
+from househunter.config import load_config
+from househunter.http import PoliteClient, RawResponse
+from househunter.models import Listing
+from househunter.places import (
+    display_name,
+    flood_file,
+    name_key,
+    neighborhoods_file,
+    run_flood,
+    run_locate,
+)
+from househunter.state import StateStore
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def config(tmp_path):
+    return replace(load_config(ROOT / "config" / "example.yaml"), data_dir=tmp_path / "data")
+
+
+def flood_gpkg(path):
+    # Observed flood: a square 0.01° east of the neighborhoods; simulation: farther east.
+    observed = _gpkg_blob(4326, _wkb_polygon([_ring(LON0 + 0.05, LAT0, 0.01)]))
+    simulated = _gpkg_blob(4326, _wkb_polygon([_ring(LON0 + 0.08, LAT0, 0.01)]))
+    _make_gpkg(
+        path,
+        {
+            "analise_ada_inundacao_20240506": (4326, [("a", observed)]),
+            "poa_inundacao_2024_530cm": (4326, [("s", simulated)]),
+        },
+    )
+
+
+def listing(sid, lat=None, lon=None):
+    return Listing(
+        source="guarida",
+        source_id=sid,
+        url=f"https://guarida.com.br/imovel/{sid}",
+        lat=lat,
+        lon=lon,
+        neighborhood="Bairro do Anúncio",
+    )
+
+
+def seed(store, *listings):
+    run = store.start_run("guarida")
+    for x in listings:
+        store.record(run, x)
+    store.finish_run(run, complete=False)
+
+
+def no_network():
+    def refuse(*args, **kwargs):
+        raise AssertionError("no request expected: the layer is already downloaded")
+
+    return PoliteClient(
+        delay_seconds=2, max_requests_per_host=1, transport=refuse, downloader=refuse
+    )
+
+
+def test_names():
+    assert display_name("VILA  ASSUNÇÃO") == "Vila Assunção"
+    assert display_name("PASSO DA AREIA") == "Passo da Areia"
+    assert name_key("CEL. APARICIO BORGES") == name_key("Coronel Aparício Borges")
+    assert name_key("Jardim  Botânico") == name_key("JARDIM BOTANICO")
+
+
+def test_locate_uses_the_official_polygon_not_the_listing_text(tmp_path):
+    cfg = config(tmp_path)
+    target = neighborhoods_file(cfg)
+    target.parent.mkdir(parents=True)
+    shutil.copy(_zip(tmp_path, _projected_neighborhoods()), target)
+    with StateStore(tmp_path / "s.sqlite") as store:
+        seed(
+            store,
+            listing("1", LAT0 + 0.0005, LON0 + 0.0005),  # inside Bairro Exemplo
+            listing("2", LAT0 + 0.0015, LON0 + 0.0015),  # inside the hole
+            listing("3", LAT0 + 0.001, LON0 + 0.021),  # Centro Exemplo, second record
+            listing("4"),  # no coordinates
+        )
+        lines = []
+        outcome = run_locate(cfg, client=no_network(), store=store, report=lines.append)
+        assert (outcome.located, outcome.outside, outcome.without_coordinates) == (2, 1, 1)
+        assert store.location("guarida:1")["neighborhood"] == "Bairro Exemplo"
+        assert store.location("guarida:2")["neighborhood"] is None
+        assert store.location("guarida:3")["neighborhood"] == "Centro Exemplo"
+        assert store.location("guarida:4")["lat"] is None
+        # Configured names that are not official are reported, not guessed.
+        assert "Cidade Baixa" in outcome.unknown_config_names
+        assert "not an official neighborhood name" in lines[0]
+
+
+def test_locate_downloads_the_layer_once_through_the_polite_client(tmp_path):
+    cfg = config(tmp_path)
+    source = _zip(tmp_path, _projected_neighborhoods())
+    calls = []
+
+    def transport(url, headers, timeout, max_bytes):
+        calls.append(url)
+        return RawResponse(200, url, {}, b"User-agent: *\nAllow: /\n")
+
+    def downloader(url, headers, timeout, dest, max_bytes):
+        calls.append(url)
+        dest.write_bytes(source.read_bytes())
+        return RawResponse(200, url, {"content-type": "application/zip"}, b"")
+
+    t = [0.0]
+    client = PoliteClient(
+        delay_seconds=2,
+        max_requests_per_host=10,
+        transport=transport,
+        downloader=downloader,
+        clock=lambda: t[0],
+        sleep=lambda s: t.__setitem__(0, t[0] + s),
+        now=lambda: datetime(2026, 12, 1, tzinfo=timezone.utc),
+    )
+    with StateStore(tmp_path / "s.sqlite") as store:
+        seed(store, listing("1", LAT0 + 0.0005, LON0 + 0.0005))
+        run_locate(cfg, client=client, store=store, report=lambda _: None)
+        run_locate(cfg, client=client, store=store, report=lambda _: None)
+    assert [c for c in calls if not c.endswith("robots.txt")] == [cfg.region.neighborhoods["url"]]
+
+
+def test_flood_distances_and_unknown_without_coordinates(tmp_path):
+    cfg = config(tmp_path)
+    target = flood_file(cfg)
+    target.parent.mkdir(parents=True)
+    flood_gpkg(target)
+    with StateStore(tmp_path / "s.sqlite") as store:
+        seed(
+            store,
+            listing("1", LAT0, LON0 + 0.045),  # 0.005° west of the observed square
+            listing("2", LAT0 + 0.005, LON0 + 0.055),  # inside the observed square
+            listing("3"),
+        )
+        outcome = run_flood(cfg, client=no_network(), store=store, report=lambda _: None)
+        assert (outcome.measured, outcome.without_coordinates) == (2, 1)
+        near = store.flood("guarida:1")
+        assert near["observed_2024"] == pytest.approx(482, rel=0.02)  # 0.005° of longitude
+        assert near["simulation_5_3m"] > near["observed_2024"]
+        assert store.flood("guarida:2")["observed_2024"] == 0.0
+        assert store.flood("guarida:3") == {}  # unknown, not "far"
+
+
+def test_flood_beyond_the_measured_range_is_none(tmp_path):
+    cfg = config(tmp_path)
+    target = flood_file(cfg)
+    target.parent.mkdir(parents=True)
+    flood_gpkg(target)
+    with StateStore(tmp_path / "s.sqlite") as store:
+        seed(store, listing("1", LAT0 + 1.0, LON0))  # ~110 km away
+        run_flood(cfg, client=no_network(), store=store, report=lambda _: None)
+        assert store.flood("guarida:1") == {"observed_2024": None, "simulation_5_3m": None}
+
+
+def test_a_flood_layer_without_polygons_is_an_error_not_far(tmp_path):
+    from househunter.layers import LayerError
+
+    cfg = config(tmp_path)
+    target = flood_file(cfg)
+    target.parent.mkdir(parents=True)
+    observed = _gpkg_blob(4326, _wkb_polygon([_ring(LON0 + 0.05, LAT0, 0.01)]))
+    _make_gpkg(
+        target,
+        {
+            "analise_ada_inundacao_20240506": (4326, [("a", observed)]),
+            "poa_inundacao_2024_530cm": (4326, []),  # empty
+        },
+    )
+    with StateStore(tmp_path / "s.sqlite") as store:
+        seed(store, listing("1", LAT0, LON0))
+        with pytest.raises(LayerError, match="no polygons"):
+            run_flood(cfg, client=no_network(), store=store, report=lambda _: None)
+        assert store.flood("guarida:1") == {}
+
+
+def test_a_bad_download_is_deleted_and_a_bad_file_says_how_to_refresh(tmp_path):
+    from househunter.layers import LayerError
+
+    cfg = config(tmp_path)
+
+    def transport(url, headers, timeout, max_bytes):
+        return RawResponse(200, url, {}, b"User-agent: *\nAllow: /\n")
+
+    def downloader(url, headers, timeout, dest, max_bytes):
+        dest.write_bytes(b"not a zip at all")
+        return RawResponse(200, url, {"content-type": "application/zip"}, b"")
+
+    t = [0.0]
+    client = PoliteClient(
+        delay_seconds=2,
+        max_requests_per_host=10,
+        transport=transport,
+        downloader=downloader,
+        clock=lambda: t[0],
+        sleep=lambda s: t.__setitem__(0, t[0] + s),
+        now=lambda: datetime(2026, 12, 1, tzinfo=timezone.utc),
+    )
+    with StateStore(tmp_path / "s.sqlite") as store:
+        with pytest.raises(LayerError, match="not a usable layer"):
+            run_locate(cfg, client=client, store=store, report=lambda _: None)
+        assert not neighborhoods_file(cfg).exists()
+        neighborhoods_file(cfg).write_bytes(b"also not a zip")
+        with pytest.raises(LayerError, match="delete"):
+            run_locate(cfg, client=no_network(), store=store, report=lambda _: None)
