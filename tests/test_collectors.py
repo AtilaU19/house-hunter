@@ -716,7 +716,7 @@ def test_repeated_sources_run_once(tmp_path):
 def test_cli_collect_without_any_collector_exits_1(tmp_path, capsys, monkeypatch):
     from househunter import collect
 
-    monkeypatch.setattr(collect, "COLLECTORS", {})
+    monkeypatch.setattr(collect, "collector_for", lambda source, settings: None)
     import shutil
 
     import yaml

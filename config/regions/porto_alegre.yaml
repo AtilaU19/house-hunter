@@ -56,14 +56,21 @@ open_data:
 # blocks. Removed for that reason (their terms of use forbid automated
 # collection): Chaves na Mão (checked on 2026-12-24), QuintoAndar ("web
 # scraping") and Lopes ("extrair anúncios [...] de forma automatizada"),
-# both checked on 2026-12-26.
-sources: [guarida, auxiliadora, leindecker]
+# both checked on 2026-12-26. The sites surveyed and why each one is in or out
+# are in docs/sources.md.
+sources: [guarida, auxiliadora, leindecker, maffer]
 
-# How each site writes this region in its search URLs.
+# How each site writes this region in its search URLs. A site built on a
+# platform shared by many agencies names the platform and its own address.
 source_settings:
   guarida: {location: porto-alegre-rs}
   auxiliadora: {location: rs+porto-alegre}
   leindecker: {location: porto-alegre}
+  maffer:
+    platform: jetimob
+    base_url: "https://www.maffer.com.br"
+    state: rio-grande-do-sul
+    city: porto-alegre
 
 attribution:
   - "Map data © OpenStreetMap contributors, ODbL"

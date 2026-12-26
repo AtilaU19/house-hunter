@@ -22,6 +22,11 @@ class CollectorError(Exception):
     """The site answered, but not in the shape the collector understands."""
 
 
+# Set in a listing's extra when its site says the map point is approximate
+# (the area, not the building): such a point is never used.
+APPROXIMATE_KEY = "approximate_location"
+
+
 @dataclass(frozen=True)
 class Search:
     """The part of the configuration a collector needs."""

@@ -225,6 +225,26 @@ not published, see L47. Its pages also overlap (the order shifts while a run
 reads them: a listing can show on two pages and another on none), so a run
 can read fewer listings than the total and stay partial.
 
+## Jetimob platform (`src/househunter/collectors/jetimob.py`)
+
+**L50. A Jetimob search shows at most 64 results** (8 pages of 8), and its
+address has no price, type or bedroom filter (a type in the path is ignored).
+The rest of the city's rentals come from the site's sitemap, known by their
+address alone (type and bedrooms): their price, fees, area and map point are
+known only once the read step reads their pages, which it does for every one
+that the address does not rule out.
+
+**L51. A removed Jetimob listing is not recognized as removed.** How the
+platform answers for one is not known yet, so reading its page fails, and the
+listing is marked gone only when the search stops showing it.
+
+**L52. An approximate map point is dropped only after the listing page is
+read.** The platform marks it on the listing page; until then the search
+result's point is used for the neighborhood and the flood distance.
+
+**L53. The platform's furnished field is not read**, since what its codes mean
+is not documented; the listing text still says it.
+
 ## Review gate (`.claude/skills/commit-review/`)
 
 **L9. The gate has no automated tests.** It was checked by hand against scratch

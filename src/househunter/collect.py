@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from househunter.collectors import COLLECTORS, CollectResult, Search
+from househunter.collectors import CollectorError, CollectResult, Search, collector_for
 from househunter.config import Config
 from househunter.http import PoliteClient, client_from_config
 from househunter.read import within_region
@@ -43,15 +43,21 @@ def run_collection(
     outcomes = []
     try:
         for source in chosen:
-            factory = COLLECTORS.get(source)
-            if factory is None:
+            try:
+                collector = collector_for(source, cfg.region.source_settings.get(source, {}))
+            except CollectorError as exc:
+                message = f"{source}: {exc}; skipped"
+                report(message)
+                outcomes.append(SourceOutcome(source, None, message))
+                continue
+            if collector is None:
                 message = f"{source}: no collector yet, skipped"
                 report(message)
                 outcomes.append(SourceOutcome(source, None, message))
                 continue
             report(f"{source}: collecting...")
             try:
-                result = factory().collect(client, Search.from_config(cfg, source))
+                result = collector.collect(client, Search.from_config(cfg, source))
             except Exception as exc:  # noqa: BLE001 - one site must not stop the others
                 result = CollectResult(note=f"collector failed: {type(exc).__name__}: {exc}")
             run_id = store.start_run(source)

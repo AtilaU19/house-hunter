@@ -69,6 +69,10 @@ active or gone and the latest collection runs.
 | Guarida | JSON data of the search page | 15 results per page and no page parameter: the price range is split until each part fits in one page |
 | Auxiliadora Predial | page data, with the schema.org JSON-LD as fallback | 22 results per page; agency and agent contacts on the page are never read |
 | Leindecker | the listing cards of the search pages (rendered page elements); the listing page's JSON-LD | no coordinates: neighborhood and flood stay to confirm |
+| Máffer Imóveis (Jetimob platform) | page data of the search and listing pages; the sitemap | a search shows at most 64 results, so the other rentals come from the sitemap and are filled in by the read step; any other Jetimob site is a few lines in the region file |
+
+Which other sites were checked, and why each one is collected or not, is in
+[docs/sources.md](docs/sources.md).
 
 All read rent searches only for now. A collector reads the search results
 (price, fees, area, rooms, address, coordinates); stage 3 will read each

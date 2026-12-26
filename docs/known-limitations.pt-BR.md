@@ -239,6 +239,26 @@ também se sobrepõem (a ordem muda enquanto a rodada lê: um anúncio pode
 aparecer em duas páginas e outro em nenhuma), então uma rodada pode ler menos
 anúncios que o total e ficar parcial.
 
+## Plataforma Jetimob (`src/househunter/collectors/jetimob.py`)
+
+**L50. Uma busca da Jetimob mostra no máximo 64 resultados** (8 páginas de 8),
+e o endereço dela não tem filtro de preço, tipo ou quartos (um tipo no caminho
+é ignorado). Os demais aluguéis da cidade vêm do sitemap do site, conhecidos só
+pelo endereço (tipo e quartos): preço, taxas, área e ponto no mapa só são
+conhecidos quando a etapa de leitura lê a página de cada um, o que ela faz com
+todos que o endereço não descarta.
+
+**L51. Um anúncio removido da Jetimob não é reconhecido como removido.** Ainda
+não se sabe como a plataforma responde nesse caso, então a leitura da página
+falha, e o anúncio só sai do ar quando a busca deixa de mostrá-lo.
+
+**L52. Um ponto aproximado no mapa só é descartado depois que a página do
+anúncio é lida.** A plataforma marca isso na página do anúncio; até lá, o
+ponto do resultado de busca é usado para o bairro e a distância da enchente.
+
+**L53. O campo de mobília da plataforma não é lido**, porque o significado dos
+códigos dele não está documentado; o texto do anúncio continua dizendo.
+
 ## Gate de revisão (`.claude/skills/commit-review/`)
 
 **L9. O gate não tem testes automatizados.** Foi conferido à mão em

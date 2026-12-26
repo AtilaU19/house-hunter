@@ -16,8 +16,8 @@ from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from househunter.collectors import COLLECTORS
-from househunter.collectors.base import CollectorError
+from househunter.collectors import collector_for
+from househunter.collectors.base import APPROXIMATE_KEY, CollectorError
 from househunter.config import Config
 from househunter.features import extract
 from househunter.http import (
@@ -133,6 +133,12 @@ def current(
     page = within_region(page, region_bbox) if page is not None else None
     if page is None:
         return listing
+    if page.extra.get(APPROXIMATE_KEY) and listing.lat is not None:
+        # The page says its map point is the area, not the building: the
+        # point in the search results is the same one, so neither is used.
+        listing = replace(
+            listing, lat=None, lon=None, extra={**listing.extra, APPROXIMATE_KEY: True}
+        )
     changes = {
         name: getattr(page, name)
         for name in (
@@ -151,7 +157,12 @@ def current(
         )
         if getattr(listing, name) is None and getattr(page, name) is not None
     }
-    if listing.lat is None and page.lat is not None and page.lon is not None:
+    if (
+        listing.lat is None
+        and not page.extra.get(APPROXIMATE_KEY)
+        and page.lat is not None
+        and page.lon is not None
+    ):
         changes.update(lat=page.lat, lon=page.lon)
     return replace(listing, **changes)
 
@@ -176,14 +187,16 @@ def run_read(
     outcomes: list[ReadOutcome] = []
     try:
         for source in chosen:
-            factory = COLLECTORS.get(source)
             outcome = ReadOutcome(source)
-            if factory is None or not hasattr(factory, "read"):
-                outcome.stopped = "no reader for this site yet"
+            try:
+                collector = collector_for(source, cfg.region.source_settings.get(source, {}))
+            except CollectorError as exc:
+                collector, outcome.stopped = None, str(exc)
+            if collector is None or not hasattr(collector, "read"):
+                outcome.stopped = outcome.stopped or "no reader for this site yet"
                 report(outcome.message())
                 outcomes.append(outcome)
                 continue
-            collector = factory()
             keys = store.keys_to_read(source, cutoff.isoformat(timespec="seconds"))
             in_a_row = 0
 

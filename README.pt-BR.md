@@ -71,6 +71,10 @@ estão ativos ou saíram do ar e as últimas rodadas de coleta.
 | Guarida | dados JSON da página de busca | 15 resultados por página e sem parâmetro de página: a faixa de preço é dividida até cada parte caber numa página |
 | Auxiliadora Predial | dados da página, com o JSON-LD do schema.org como alternativa | 22 resultados por página; os contatos de agência e corretor da página nunca são lidos |
 | Leindecker | os cartões de anúncio das páginas de busca (elementos renderizados da página); o JSON-LD da página do anúncio | sem coordenadas: bairro e enchente ficam a confirmar |
+| Máffer Imóveis (plataforma Jetimob) | dados das páginas de busca e de anúncio; o sitemap | uma busca mostra no máximo 64 resultados, então os demais aluguéis vêm do sitemap e são completados pela etapa de leitura; outro site Jetimob é questão de poucas linhas no arquivo da região |
+
+Quais outros sites foram conferidos, e por que cada um é coletado ou não, está
+em [docs/sources.pt-BR.md](docs/sources.pt-BR.md).
 
 Por enquanto todos leem só buscas de aluguel. Um coletor lê os resultados de
 busca (preço, taxas, área, cômodos, endereço, coordenadas); a etapa 3 vai ler a
