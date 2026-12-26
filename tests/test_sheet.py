@@ -437,3 +437,14 @@ def test_cli_all_stops_at_the_first_failing_step(tmp_path, monkeypatch, capsys):
         monkeypatch.setattr(cli, name, later)
     assert cli.main(["-c", str(cli_config(tmp_path)), "all"]) == 1
     assert calls == ["collect"] and "collection failed" in capsys.readouterr().err
+
+
+def test_coordinates_keep_their_precision(tmp_path):
+    config = cfg(tmp_path)
+    with StateStore(tmp_path / "s.sqlite") as store:
+        scored_state(store, listing("1", lat=-30.0434331, lon=-51.1872701))
+        run_score(config, store=store, report=lambda _: None)
+        run_sheet(config, store=store, report=lambda _: None)
+    table = read_xlsx(tmp_path / "out.xlsx", TAB)
+    assert by_id(table, "Latitude")["guarida:1"] == -30.043433
+    assert by_id(table, "Longitude")["guarida:1"] == -51.18727

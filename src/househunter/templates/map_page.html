@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<base target="_top">
+<!-- Leaflet 1.9.4, pinned and checked with its published hashes (SRI). -->
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+  integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+  integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+<style>
+  html, body { margin: 0; height: 100%; font: 14px/1.4 system-ui, "Segoe UI", Arial, sans-serif; }
+  #app { display: flex; height: 100%; }
+  #side { width: 300px; overflow: auto; border-right: 1px solid #ddd; padding: 8px; box-sizing: border-box; }
+  #map { flex: 1; }
+  #side label { display: block; margin: 4px 0; }
+  #list { list-style: none; padding: 0; margin: 8px 0 0; }
+  #list li { padding: 6px 4px; border-bottom: 1px solid #eee; cursor: pointer; }
+  #list li:hover { background: #f3f6f9; }
+  .score { font-weight: 600; }
+  .muted { color: #666; }
+  .popup h3 { margin: 0 0 4px; font-size: 15px; }
+  .popup dl { margin: 4px 0; display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; }
+  .popup dt { color: #666; }
+  .popup dd { margin: 0; }
+  .popup .warn { color: #8a5300; }
+  .popup .fail { color: #a11; }
+  .popup .notes { border-top: 1px solid #eee; margin-top: 6px; padding-top: 4px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="side">
+    <strong id="title"></strong>
+    <label><input type="checkbox" id="showFailing"> <span id="showFailingText"></span></label>
+    <label><input type="checkbox" id="showOffline"> <span id="showOfflineText"></span></label>
+    <div id="count" class="muted"></div>
+    <ul id="list"></ul>
+  </div>
+  <div id="map"></div>
+</div>
+<script>
+'use strict';
+var TIER_COLORS = ['#1b7f3b', '#2b6cb0', '#6b7280', '#8b5cf6', '#b45309'];
+var map = L.map('map');
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  maxZoom: 19,
+  referrerPolicy: 'strict-origin-when-cross-origin',
+  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+}).addTo(map);
+var layer = L.layerGroup().addTo(map);
+var data = null;
+
+function el(tag, text, cls) {
+  var node = document.createElement(tag);
+  if (text !== undefined && text !== null) { node.textContent = String(text); }
+  if (cls) { node.className = cls; }
+  return node;
+}
+
+function safeLink(url, label) {
+  // Only web links open; anything else (javascript:, data:) is shown as text.
+  if (!/^https?:\/\//i.test(String(url))) { return el('span', url); }
+  var a = el('a', label || url);
+  a.href = url;
+  a.target = '_blank';
+  a.rel = 'noopener noreferrer';
+  return a;
+}
+
+function popup(item, t) {
+  var box = el('div', null, 'popup');
+  box.appendChild(el('h3', '#' + item.position + ' · ' + item.score + ' · ' + (item.tier || '?')));
+  var dl = el('dl');
+  [[t.address, item.address], [t.neighborhood, item.neighborhood], [t.price, item.price],
+   [t.total, item.total]].forEach(function (pair) {
+    if (pair[1] !== '') { dl.appendChild(el('dt', pair[0])); dl.appendChild(el('dd', pair[1])); }
+  });
+  box.appendChild(dl);
+  if (item.failures) { box.appendChild(el('div', t.failures + ': ' + item.failures, 'fail')); }
+  if (item.to_confirm) { box.appendChild(el('div', t.toConfirm + ': ' + item.to_confirm, 'warn')); }
+  if (item.notes.length) {
+    var notes = el('dl', null, 'notes');
+    item.notes.forEach(function (pair) {
+      notes.appendChild(el('dt', pair[0]));
+      notes.appendChild(el('dd', pair[1]));
+    });
+    box.appendChild(notes);
+  }
+  if (item.link) { box.appendChild(safeLink(item.link, t.openListing)); }
+  return box;
+}
+
+function passing(item, t) { return t.yes.indexOf(item.passes) >= 0; }
+
+function visible(item, t) {
+  var passes = passing(item, t);
+  var offline = t.offline.indexOf(item.listing_status) >= 0;
+  return (passes || document.getElementById('showFailing').checked) &&
+    (!offline || document.getElementById('showOffline').checked);
+}
+
+function draw() {
+  var t = data.text;
+  layer.clearLayers();
+  var list = document.getElementById('list');
+  list.textContent = '';
+  var tiers = data.tiers || [];
+  var shown = data.items.filter(function (item) { return visible(item, t); });
+  var rank = function (item) {
+    var n = Number(item.position);
+    return isFinite(n) && String(item.position) !== '' ? n : Infinity;
+  };
+  shown.sort(function (a, b) { return rank(a) - rank(b); });
+  shown.forEach(function (item) {
+    var passes = passing(item, t);
+    var tierIndex = tiers.indexOf(item.tier);
+    var color = !passes ? '#b91c1c'
+      : tierIndex < 0 ? '#9ca3af' : TIER_COLORS[tierIndex % TIER_COLORS.length];
+    var marker = L.circleMarker([item.lat, item.lon], {
+      radius: passes ? 8 : 5, color: color, fillColor: color, fillOpacity: 0.8, weight: 1
+    }).bindPopup(popup(item, t));
+    marker.addTo(layer);
+    var li = el('li');
+    li.appendChild(el('span', '#' + item.position + ' ', 'muted'));
+    li.appendChild(el('span', item.score, 'score'));
+    li.appendChild(el('div', item.address || item.neighborhood || item.id));
+    li.addEventListener('click', function () {
+      map.setView([item.lat, item.lon], Math.max(map.getZoom(), 16));
+      marker.openPopup();
+    });
+    list.appendChild(li);
+  });
+  data.places.forEach(function (place) {
+    L.marker([place.lat, place.lon], { title: place.name }).bindPopup(el('strong', place.name)).addTo(layer);
+  });
+  document.getElementById('count').textContent =
+    data.warning ? data.warning : shown.length + ' ' + t.shown;
+  var points = shown.map(function (i) { return [i.lat, i.lon]; })
+    .concat(data.places.map(function (p) { return [p.lat, p.lon]; }));
+  if (points.length) { map.fitBounds(points, { padding: [30, 30], maxZoom: 15 }); }
+}
+
+function start(json) {
+  data = JSON.parse(json);
+  var t = data.text;
+  data.tiers = t.tiers;
+  document.getElementById('title').textContent = t.title;
+  document.getElementById('showFailingText').textContent = t.showFailing;
+  document.getElementById('showOfflineText').textContent = t.showOffline;
+  document.getElementById('showFailing').addEventListener('change', draw);
+  document.getElementById('showOffline').addEventListener('change', draw);
+  draw();
+}
+
+function fail(error) {
+  document.getElementById('count').textContent = String(error && error.message || error);
+}
+
+google.script.run.withSuccessHandler(start).withFailureHandler(fail).getMapData();
+</script>
+</body>
+</html>

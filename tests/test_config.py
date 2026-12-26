@@ -167,9 +167,10 @@ def test_cli_reports_invalid_config(tmp_path, capsys):
     assert "add up to 100" in capsys.readouterr().err
 
 
-def test_cli_planned_step_is_explicit(capsys):
-    assert main(["--config", str(EXAMPLE), "map"]) == 2
-    assert "planned for stage 8" in capsys.readouterr().err
+def test_cli_has_no_planned_step_left(capsys):
+    from househunter.cli import PLANNED_STEPS
+
+    assert PLANNED_STEPS == {}
 
 
 # --- regressions found by the first review -------------------------------

@@ -65,6 +65,8 @@ COLUMNS: list[tuple[str, str, str]] = [
     ("link", "Link", "Link"),
     ("other_links", "Other listings", "Outros anúncios"),
     ("listing_status", "Listing status", "Situação do anúncio"),
+    ("lat", "Latitude", "Latitude"),
+    ("lon", "Longitude", "Longitude"),
 ]
 LINK_COLUMNS = ("link",)
 
@@ -116,7 +118,7 @@ def _label(text: str, language: str) -> str:
     return text
 
 
-def _value(value: Any, language: str) -> Any:
+def _value(value: Any, language: str, digits: int = 2) -> Any:
     """A cell value: None stays "N/I", whole floats become ints, bools Yes/No."""
     if value is None:
         return NOT_INFORMED[language]
@@ -125,7 +127,7 @@ def _value(value: Any, language: str) -> Any:
     if isinstance(value, float) and value.is_integer():
         return int(value)
     if isinstance(value, float):
-        return round(value, 2)
+        return round(value, digits)
     return value
 
 
@@ -206,8 +208,13 @@ def build_rows(cfg: Config, store: StateStore) -> list[dict[str, Any]]:
             "link": here.url,
             "other_links": " ".join(o.url for o in others if o is not None) or "",
             "listing_status": ACTIVE[lang],
+            # The coordinates used for the neighborhood and flood (for the map).
+            "lat": location.get("lat"),
+            "lon": location.get("lon"),
         }
-        rows.append({cid: _value(v, lang) for cid, v in values.items()})
+        rows.append(
+            {cid: _value(v, lang, 6 if cid in ("lat", "lon") else 2) for cid, v in values.items()}
+        )
     return rows
 
 

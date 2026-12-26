@@ -200,6 +200,16 @@ Casas acrescenta a coluna dele de novo no fim e passa a gravar lá; a cópia
 renomeada fica com os valores antigos. A troca de `output.language` é tratada
 (as colunas são renomeadas).
 
+## Mapa (`src/househunter/mapcode.py`, `templates/`)
+
+**L45. O mapa é instalado à mão.** O código é colado no projeto Apps Script da
+planilha e autorizado pela pessoa dona dela; o Caçador de Casas não o publica.
+Gere e cole de novo depois de mudar a aba, o idioma ou os locais.
+
+**L46. O mapa precisa de internet.** A página carrega o Leaflet do unpkg e o
+fundo do OpenStreetMap (dentro da política de uso dos tiles, adequada ao mapa de
+uma pessoa). Imóveis sem coordenadas não aparecem no mapa, só na planilha.
+
 ## Gate de revisão (`.claude/skills/commit-review/`)
 
 **L9. O gate não tem testes automatizados.** Foi conferido à mão em

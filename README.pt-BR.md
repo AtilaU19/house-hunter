@@ -164,6 +164,21 @@ Para gravar também numa planilha do Google:
 
 Só essa planilha e essa aba são gravadas.
 
+### O mapa dentro da planilha
+
+`house-hunter map` grava `Code.gs` e `Page.html` em `data_dir/map`. Na planilha,
+abra Extensões > Apps Script, cole o `Code.gs`, acrescente um arquivo HTML
+chamado `Page` com o `Page.html`, salve, rode `onOpen` uma vez e autorize (só a
+pessoa dona da planilha pode). Um menu passa a abrir um mapa interativo dos
+imóveis, com cores por faixa e uma lista ordenada pela posição; cada popup
+mostra os detalhes do imóvel, o que ainda falta confirmar, as suas próprias
+colunas (Status, notas da visita) e o link do anúncio.
+
+O script só lê a planilha. Ele acha as colunas pelo nome, então imóveis novos e
+as suas notas aparecem sem gerar o código de novo; gere de novo depois de mudar
+`output.tab`, `output.language` ou os locais. A página carrega o Leaflet 1.9.4
+do unpkg (conferido pelo hash publicado) e o fundo do mapa do OpenStreetMap.
+
 ## Roteiro
 
 | Etapa | Conteúdo |
@@ -176,7 +191,7 @@ Só essa planilha e essa aba são gravadas.
 | 5 | Bairro oficial e distância às camadas de enchente ✅ |
 | 6 | Filtros, acesso aos locais, referência de preço e score ✅ |
 | 7 | Planilha do Google que preserva as suas colunas, e `.xlsx` ✅ |
-| 8 | Mapa interativo dentro da planilha (Apps Script + Leaflet) |
+| 8 | Mapa interativo dentro da planilha (Apps Script + Leaflet) ✅ |
 | 9 | Mais coletores |
 
 As limitações conhecidas, guardadas para correção posterior, estão em
@@ -192,8 +207,8 @@ guardados neste repositório:
 - Camadas de enchente: mapeamento UFRGS/IPH v1.4, CC BY 4.0
   (<https://zenodo.org/records/14617475>): a área diretamente afetada em maio de
   2024 e a simulação hidrostática do pico de 5,30 m.
-- Dados de mapa © colaboradores do OpenStreetMap, ODbL (fundo do mapa, a partir
-  da etapa 8).
+- Dados de mapa © colaboradores do OpenStreetMap, ODbL (fundo do mapa);
+  biblioteca de mapa Leaflet (BSD-2-Clause).
 
 Não há geocodificação: os anúncios dos dois sites trazem coordenadas, e o
 serviço público Nominatim proíbe busca automatizada no robots.txt. Um anúncio

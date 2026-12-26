@@ -187,6 +187,17 @@ property gets a new row. Copy notes over by hand if that happens.
 its column again at the end and keeps writing there; the renamed copy keeps its
 old values. Changing `output.language` is handled (the columns are renamed).
 
+## Map (`src/househunter/mapcode.py`, `templates/`)
+
+**L45. The map is installed by hand.** The code is pasted into the
+spreadsheet's Apps Script project and authorized by its owner; House Hunter
+does not deploy it. Generate and paste it again after changing the tab, the
+language or the places.
+
+**L46. The map needs the internet.** The page loads Leaflet from unpkg and tiles
+from OpenStreetMap (under its tile usage policy, fine for a person's map).
+Properties without coordinates are not on the map, only in the sheet.
+
 ## Review gate (`.claude/skills/commit-review/`)
 
 **L9. The gate has no automated tests.** It was checked by hand against scratch

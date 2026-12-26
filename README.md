@@ -157,6 +157,22 @@ To also write to a Google Sheet:
 
 Only that spreadsheet and tab are written.
 
+### The map inside the spreadsheet
+
+`house-hunter map` writes `Code.gs` and `Page.html` into `data_dir/map`. In the
+spreadsheet, open Extensions > Apps Script, paste `Code.gs`, add an HTML file
+named `Page` with `Page.html`, save, run `onOpen` once and authorize it (only
+the spreadsheet's owner can). A menu then opens an interactive map of the
+properties, colored by tier, with a list sorted by rank; each popup shows the
+property's details, what is still to confirm, your own columns (Status, visit
+notes) and a link to the listing.
+
+The script only reads the spreadsheet. It finds the columns by name, so new
+properties and your notes appear without generating the code again; generate
+it again after changing `output.tab`, `output.language` or the places. The page
+loads Leaflet 1.9.4 from unpkg (checked by its published hash) and map tiles
+from OpenStreetMap.
+
 ## Roadmap
 
 | Stage | Content |
@@ -169,7 +185,7 @@ Only that spreadsheet and tab are written.
 | 5 | Official neighborhood and distance to flood layers ✅ |
 | 6 | Filters, access to places, price reference and score ✅ |
 | 7 | Google Sheets output that preserves your columns, plus `.xlsx` ✅ |
-| 8 | Interactive map inside the sheet (Apps Script + Leaflet) |
+| 8 | Interactive map inside the sheet (Apps Script + Leaflet) ✅ |
 | 9 | More collectors |
 
 Known limitations, kept for later fixes, are listed in
@@ -185,7 +201,8 @@ stored in this repository:
 - Flood layers: UFRGS/IPH flood mapping v1.4, CC BY 4.0
   (<https://zenodo.org/records/14617475>): the area directly affected in May
   2024 and the hydrostatic simulation of the 5.30 m peak.
-- Map data © OpenStreetMap contributors, ODbL (map tiles, from stage 8).
+- Map data © OpenStreetMap contributors, ODbL (map tiles); map library
+  Leaflet (BSD-2-Clause).
 
 There is no geocoding: the listings of both sites carry coordinates, and the
 public Nominatim service disallows automated search in its robots.txt. A

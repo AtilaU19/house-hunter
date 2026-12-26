@@ -17,6 +17,7 @@ from househunter.config import Config, ConfigError, load_config
 from househunter.dedup_step import run_dedup
 from househunter.http import FetchError
 from househunter.layers import LayerError
+from househunter.mapcode import run_map
 from househunter.places import run_flood, run_locate
 from househunter.rank import run_score
 from househunter.read import run_read
@@ -27,9 +28,7 @@ from househunter.xlsx import XlsxError
 DEFAULT_CONFIG = Path("config/local.yaml")
 
 # step name -> (help text, plan stage that implements it)
-PLANNED_STEPS = {
-    "map": ("build the Apps Script map code", 8),
-}
+PLANNED_STEPS = {}
 
 
 def _summary(cfg: Config) -> str:
@@ -94,6 +93,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("locate", help="place each listing in its official neighborhood")
     sub.add_parser("score", help="apply the filters, score and rank each property")
     sub.add_parser("sheet", help="write the ranking to the .xlsx file and the Google Sheet")
+    sub.add_parser("map", help="write the Apps Script code of the map inside the spreadsheet")
     sub.add_parser("all", help="run every step in order: collect, read, dedup, locate, ...")
     sub.add_parser("flood", help="measure each listing's distance to the flood layers")
     collect = sub.add_parser("collect", help="collect listings from each configured site")
@@ -143,6 +143,13 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         except (StateError, sqlite3.Error) as exc:
             print(f"Cannot use the state database: {exc}", file=sys.stderr)
+            return 1
+        return 0
+    if args.command == "map":
+        try:
+            run_map(cfg)
+        except OSError as exc:
+            print(exc, file=sys.stderr)
             return 1
         return 0
     if args.command in ("sheet", "all"):
