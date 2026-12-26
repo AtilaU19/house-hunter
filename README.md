@@ -68,8 +68,9 @@ active or gone and the latest collection runs.
 |---|---|---|
 | Guarida | JSON data of the search page | 15 results per page and no page parameter: the price range is split until each part fits in one page |
 | Auxiliadora Predial | page data, with the schema.org JSON-LD as fallback | 22 results per page; agency and agent contacts on the page are never read |
+| Leindecker | the listing cards of the search pages (rendered page elements); the listing page's JSON-LD | no coordinates: neighborhood and flood stay to confirm |
 
-Both read rent searches only for now. A collector reads the search results
+All read rent searches only for now. A collector reads the search results
 (price, fees, area, rooms, address, coordinates); stage 3 will read each
 listing page. A run counts as complete only when it read as many listings as
 the site says it has; anything less (or more) is recorded as partial, with the
@@ -95,7 +96,8 @@ Features read from each listing page are tri-state: yes when the text or the
 site states it, no only when the text says so ("sem elevador"), unknown
 otherwise. Bedrooms count only when the text says "dormitórios"; a dependência,
 sótão or reversible room leaves the count to be confirmed.
-Chaves na Mão is not supported: its terms of use forbid automated collection.
+Chaves na Mão, QuintoAndar and Lopes are not supported: their terms of use
+forbid automated collection.
 
 ## Configuration
 
@@ -186,7 +188,7 @@ from OpenStreetMap.
 | 6 | Filters, access to places, price reference and score ✅ |
 | 7 | Google Sheets output that preserves your columns, plus `.xlsx` ✅ |
 | 8 | Interactive map inside the sheet (Apps Script + Leaflet) ✅ |
-| 9 | More collectors |
+| 9 | More collectors (Leindecker; QuintoAndar and Lopes refused by their terms) ✅ |
 
 Known limitations, kept for later fixes, are listed in
 [docs/known-limitations.md](docs/known-limitations.md).

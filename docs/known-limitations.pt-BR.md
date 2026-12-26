@@ -210,6 +210,18 @@ Gere e cole de novo depois de mudar a aba, o idioma ou os locais.
 fundo do OpenStreetMap (dentro da política de uso dos tiles, adequada ao mapa de
 uma pessoa). Imóveis sem coordenadas não aparecem no mapa, só na planilha.
 
+## Leindecker (`src/househunter/collectors/leindecker.py`)
+
+**L47. Os anúncios da Leindecker não têm coordenadas.** Nem os cartões da busca
+nem a página do anúncio as trazem (o endereço é só o bairro), então o bairro
+oficial e a distância da enchente ficam a confirmar, e a faixa do bairro fica
+desconhecida.
+
+**L48. Os cartões da Leindecker são lidos de elementos renderizados da
+página**, que mudam com mais facilidade que dados: uma mudança de layout
+aparece como rodadas parciais com o motivo (nenhum cartão e nenhum total na
+primeira página). O site não publica coordenadas, veja a L47.
+
 ## Gate de revisão (`.claude/skills/commit-review/`)
 
 **L9. O gate não tem testes automatizados.** Foi conferido à mão em
@@ -232,12 +244,3 @@ movida mudaria o que roda.
 
 **L13. Python 3.11 a 3.13 só são testados no CI.** O desenvolvimento local usa
 o 3.10.
-
-## Questões em aberto
-
-**L14. Sites listados na região de exemplo e ainda não conferidos.** Se
-QuintoAndar, Leindecker e Lopes permitem acesso automatizado é conferido
-(robots.txt e termos de uso) antes de os coletores deles serem escritos. O
-Chaves na Mão foi conferido e retirado: os termos de uso dele proíbem coleta
-automatizada. O robots.txt dele libera um endpoint `/api/mcp` para agentes; não
-foi estudado se os termos permitem usá-lo.

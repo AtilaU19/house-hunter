@@ -71,8 +71,9 @@ estão ativos ou saíram do ar e as últimas rodadas de coleta.
 |---|---|---|
 | Guarida | dados JSON da página de busca | 15 resultados por página e sem parâmetro de página: a faixa de preço é dividida até cada parte caber numa página |
 | Auxiliadora Predial | dados da página, com o JSON-LD do schema.org como alternativa | 22 resultados por página; os contatos de agência e corretor da página nunca são lidos |
+| Leindecker | os cartões de anúncio das páginas de busca (elementos renderizados da página); o JSON-LD da página do anúncio | sem coordenadas: bairro e enchente ficam a confirmar |
 
-Por enquanto os dois leem só buscas de aluguel. Um coletor lê os resultados de
+Por enquanto todos leem só buscas de aluguel. Um coletor lê os resultados de
 busca (preço, taxas, área, cômodos, endereço, coordenadas); a etapa 3 vai ler a
 página de cada anúncio. Uma rodada só conta como completa quando leu tantos
 anúncios quanto o site diz ter; menos (ou mais) que isso é gravado como
@@ -99,8 +100,8 @@ As características lidas da página de cada anúncio têm três estados: sim qu
 o texto ou o site informa, não só quando o texto diz ("sem elevador"),
 desconhecido nos demais casos. Os dormitórios só contam quando o texto diz
 "dormitórios"; dependência, sótão ou quarto reversível deixam a contagem para
-confirmar. O Chaves na Mão não é suportado: os termos de uso dele proíbem coleta
-automatizada.
+confirmar. Chaves na Mão, QuintoAndar e Lopes não são suportados: os termos de uso deles
+proíbem coleta automatizada.
 
 ## Configuração
 
@@ -192,7 +193,7 @@ do unpkg (conferido pelo hash publicado) e o fundo do mapa do OpenStreetMap.
 | 6 | Filtros, acesso aos locais, referência de preço e score ✅ |
 | 7 | Planilha do Google que preserva as suas colunas, e `.xlsx` ✅ |
 | 8 | Mapa interativo dentro da planilha (Apps Script + Leaflet) ✅ |
-| 9 | Mais coletores |
+| 9 | Mais coletores (Leindecker; QuintoAndar e Lopes recusados pelos termos) ✅ |
 
 As limitações conhecidas, guardadas para correção posterior, estão em
 [docs/known-limitations.pt-BR.md](docs/known-limitations.pt-BR.md).

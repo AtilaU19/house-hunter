@@ -198,6 +198,18 @@ language or the places.
 from OpenStreetMap (under its tile usage policy, fine for a person's map).
 Properties without coordinates are not on the map, only in the sheet.
 
+## Leindecker (`src/househunter/collectors/leindecker.py`)
+
+**L47. Leindecker listings have no coordinates.** Neither the search cards nor
+the listing page give them (the address is only the neighborhood), so their
+official neighborhood and flood distance stay to confirm, and the
+neighborhood tier is unknown.
+
+**L48. Leindecker cards are read from rendered page elements**, which change
+more easily than data: a layout change shows up as partial runs with the
+reason (no card and no total on the first page). The site's coordinates are
+not published, see L47.
+
 ## Review gate (`.claude/skills/commit-review/`)
 
 **L9. The gate has no automated tests.** It was checked by hand against scratch
@@ -219,12 +231,3 @@ change what runs.
 *Fix:* pin each action to a full commit hash.
 
 **L13. Python 3.11 to 3.13 are tested only in CI.** Local development uses 3.10.
-
-## Open questions
-
-**L14. Sites listed for the example region but not yet checked.** Whether
-QuintoAndar, Leindecker and Lopes allow automated access is checked
-(robots.txt and terms of use) before their collectors are written. Chaves na
-Mão was checked and removed: its terms of use forbid automated collection. Its
-robots.txt allows an `/api/mcp` endpoint for agents; whether its terms allow
-using it was not studied.

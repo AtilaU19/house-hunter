@@ -428,11 +428,19 @@ def test_other_helpers():
     assert property_type("Apartamento") == "apartment" and property_type("galpão") == "galpão"
 
 
+def two_sites():
+    """The example configuration with the two sites the fake web answers for."""
+    from dataclasses import replace
+
+    cfg = load_config(ROOT / "config" / "example.yaml")
+    return replace(cfg, sources=("guarida", "auxiliadora"))
+
+
 # -- the collection step ---------------------------------------------------------------
 
 
 def test_run_collection_records_runs_and_skips_sites_without_collector(tmp_path):
-    cfg = load_config(ROOT / "config" / "example.yaml")
+    cfg = two_sites()
     assert set(cfg.sources) <= set(COLLECTORS)
     gu_site = guarida_site([1200, 1500])
     au_site = aux_site(3)
@@ -597,7 +605,7 @@ def _two_site_transport(gu_site, au_site):
 
 
 def test_partial_run_marks_nothing_gone(tmp_path):
-    cfg = load_config(ROOT / "config" / "example.yaml")
+    cfg = two_sites()
     gu_site, au_site = guarida_site([1200, 1500]), aux_site(3)
     client = gu_site.client(transport=_two_site_transport(gu_site, au_site))
     with StateStore(tmp_path / "state.sqlite") as store:
@@ -610,7 +618,7 @@ def test_partial_run_marks_nothing_gone(tmp_path):
 
 
 def test_failing_collector_does_not_stop_the_others(tmp_path, monkeypatch):
-    cfg = load_config(ROOT / "config" / "example.yaml")
+    cfg = two_sites()
 
     def boom(self, client, search):
         raise RuntimeError("unexpected")
@@ -626,7 +634,7 @@ def test_failing_collector_does_not_stop_the_others(tmp_path, monkeypatch):
 
 
 def test_repeated_sources_run_once(tmp_path):
-    cfg = load_config(ROOT / "config" / "example.yaml")
+    cfg = two_sites()
     au_site = aux_site(2)
     with StateStore(tmp_path / "state.sqlite") as store:
         outcomes = run_collection(
@@ -639,7 +647,10 @@ def test_repeated_sources_run_once(tmp_path):
     assert len(outcomes) == 1
 
 
-def test_cli_collect_without_any_collector_exits_1(tmp_path, capsys):
+def test_cli_collect_without_any_collector_exits_1(tmp_path, capsys, monkeypatch):
+    from househunter import collect
+
+    monkeypatch.setattr(collect, "COLLECTORS", {})
     import shutil
 
     import yaml
@@ -647,7 +658,7 @@ def test_cli_collect_without_any_collector_exits_1(tmp_path, capsys):
     from househunter.cli import main
 
     data = yaml.safe_load((ROOT / "config" / "example.yaml").read_text(encoding="utf-8"))
-    data["sources"] = ["quintoandar"]
+    data["sources"] = ["guarida"]
     data["data_dir"] = str(tmp_path / "data")
     shutil.copytree(ROOT / "config" / "regions", tmp_path / "regions")
     path = tmp_path / "search.yaml"

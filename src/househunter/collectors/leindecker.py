@@ -1,0 +1,404 @@
+"""Leindecker (leindecker.com.br): rent search results.
+
+Search pages are paged with ``pagina/N/`` at the end of the URL; the search's
+title says how many listings it has ("521 apartamentos para alugar ..."). Each
+page streams its listings as Next.js flight data: every listing is an
+``article`` element with the class ``imovel-ld`` in a React tree, and its fields
+(code, link, title, neighborhood, area, bedrooms, parking, rent) sit in that
+tree. Parts of a tree can arrive as separate rows of the stream, referenced as
+"$L<id>": they are put back in place before reading.
+
+A listing page carries a schema.org RealEstateListing in a JSON-LD block. The
+other JSON-LD blocks (agency, breadcrumbs) are ignored, and agency and contact
+data are never read.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from html import unescape
+from typing import Any
+from urllib.parse import quote
+
+from househunter.collectors.base import (
+    RESULT_ERRORS,
+    CollectorError,
+    CollectResult,
+    ListingPage,
+    Search,
+    completeness,
+    count,
+    mapping,
+    number,
+    property_type,
+    stated_fee,
+    text,
+)
+from househunter.http import FetchError, PoliteClient
+from househunter.models import Listing
+
+BASE_URL = "https://www.leindecker.com.br"
+_SITE_PREFIX = BASE_URL + "/"
+# Configuration vocabulary -> the site's category word. Several or unknown
+# types use "imoveis", which holds every type (a superset, filtered later).
+_TYPE_WORDS = {"apartment": "apartamentos", "house": "casas"}
+MAX_PAGES = 60
+_REFERENCE = re.compile(r"^\$L?([0-9a-f]+)$")
+_TOTAL = re.compile(r"^\s*(\d[\d.]*)\s+\w")
+_FLIGHT = re.compile(r'self\.__next_f\.push\(\[1,"((?:[^"\\]|\\.)*)"\]\)', re.DOTALL)
+_ROW = re.compile(r"(?:^|\n)([0-9a-f]+):")
+_JSON_LD = re.compile(
+    r'<script[^>]*type="application/ld\+json"[^>]*>(.*?)</script>', re.DOTALL | re.IGNORECASE
+)
+_PAGE_LINK = re.compile(r"pagina/(\d+)/")
+_NOT_FOUND = re.compile(r"n[ãa]o encontrad[oa]", re.IGNORECASE)
+_BREAK_TAGS = re.compile(r"<\s*br\s*/?\s*>|</\s*(?:p|div|li|h\d)\s*>", re.IGNORECASE)
+_ANY_TAG = re.compile(r"<[^>]+>")
+
+
+def search_url(search: Search, page: int) -> str:
+    types = search.property_types
+    word = _TYPE_WORDS.get(types[0], "imoveis") if len(types) == 1 else "imoveis"
+    location = quote(search.setting("location"), safe="+-")
+    url = f"{BASE_URL}/busca/finalidade/alugar/cidade/{location}/categorias/{word}/"
+    if page > 1:
+        url += f"pagina/{page}/"
+    return url
+
+
+def _flight_text(html: str) -> str:
+    parts = []
+    for chunk in _FLIGHT.findall(html):
+        try:
+            parts.append(json.loads(f'"{chunk}"'))
+        except ValueError:
+            continue
+    return "".join(parts)
+
+
+def _rows(flight: str) -> list[tuple[str, Any]]:
+    """Each row of the flight stream that decodes as JSON (text and module rows
+    do not), with its id, in stream order (every row, even a repeated id)."""
+    decoder = json.JSONDecoder()
+    rows: list[tuple[str, Any]] = []
+    for match in _ROW.finditer(flight):
+        try:
+            value, _ = decoder.raw_decode(flight, match.end())
+        except (ValueError, RecursionError):
+            continue
+        rows.append((match.group(1), value))
+    return rows
+
+
+def _inline(node: Any, rows: dict[str, Any], path: tuple[str, ...] = ()) -> Any:
+    """The node with every "$L<id>" reference to another row put in place (a
+    reference already being expanded is left as it is: no cycles)."""
+    if isinstance(node, str):
+        match = _REFERENCE.match(node)
+        if match and match.group(1) in rows and match.group(1) not in path:
+            ref = match.group(1)
+            return _inline(rows[ref], rows, (*path, ref))
+        return node
+    if isinstance(node, list):
+        return [_inline(child, rows, path) for child in node]
+    if isinstance(node, dict):
+        return {key: _inline(value, rows, path) for key, value in node.items()}
+    return node
+
+
+def _is_element(node: Any) -> bool:
+    """A React element: ["$", tag, key, props]."""
+    return (
+        isinstance(node, list)
+        and len(node) >= 4
+        and node[0] == "$"
+        and isinstance(node[1], str)
+        and isinstance(node[3], dict)
+    )
+
+
+def _elements(node: Any):
+    """Every React element under ``node``, outermost first."""
+    if isinstance(node, list):
+        if _is_element(node):
+            yield node
+            yield from _elements(node[3])
+        else:
+            for child in node:
+                yield from _elements(child)
+    elif isinstance(node, dict):
+        for value in node.values():
+            yield from _elements(value)
+
+
+def _find_all(node: Any, tag: str):
+    return (element for element in _elements(node) if element[1] == tag)
+
+
+def _find(node: Any, tag: str, class_name: str | None = None) -> list[Any] | None:
+    for element in _find_all(node, tag):
+        if class_name is None or element[3].get("className") == class_name:
+            return element
+    return None
+
+
+def _plain(node: Any) -> str:
+    """The text a React node shows, without its markup."""
+    if isinstance(node, str):
+        return node
+    if node is None or isinstance(node, bool):
+        return ""
+    if isinstance(node, (int, float)):
+        return str(node)
+    if _is_element(node):
+        return _plain(node[3].get("children"))
+    if isinstance(node, list):
+        return "".join(_plain(child) for child in node)
+    return ""
+
+
+def _first_text(element: list[Any]) -> str | None:
+    children = element[3].get("children")
+    if isinstance(children, str):
+        return children
+    if isinstance(children, list):
+        return next((child for child in children if isinstance(child, str)), None)
+    return None
+
+
+def _price_text(card: list[Any]) -> str | None:
+    """The value written after the "Cód." label in the price block."""
+    children = card[3].get("children")
+    if not isinstance(children, list):
+        return None
+    for index, child in enumerate(children):
+        if _is_element(child) and child[1] == "small" and "Cód" in _plain(child):
+            return next(
+                (_plain(later) for later in children[index + 1 :] if _is_element(later)), None
+            )
+    return None
+
+
+def _listing(article: list[Any]) -> Listing:
+    code = text(article[3].get("data-codigo"))
+    if not code:
+        raise CollectorError("a result without code")
+    link = next((a for a in _find_all(article, "a") if "href" in a[3]), None)
+    if link is None:
+        raise CollectorError(f"result {code} without a link")
+    href = text(link[3].get("href"))
+    if not href or not href.startswith(_SITE_PREFIX):
+        raise CollectorError(f"result {code} links outside the site")
+    heading = _find(article, "h2")
+    bold = _find(heading, "b") if heading is not None else None
+    zeros: list[str] = []
+    card = _find(article, "span", "valores-card")
+    area = bedrooms = parking = None
+    for item in _find_all(article, "li"):
+        label = text(_plain(item)) or ""
+        if area is None and label.endswith("m²"):
+            area = number(label)
+        if bedrooms is None and "dormitório" in label.lower():
+            bedrooms = count(label)
+        if parking is None and "vaga" in label.lower():
+            parking = count(label)
+    return Listing(
+        source="leindecker",
+        source_id=code,
+        url=href,
+        title=text(link[3].get("title")),
+        property_type=(property_type(_first_text(heading)) if heading is not None else None),
+        rent=stated_fee(_price_text(card) if card is not None else None, "rent", zeros),
+        area_m2=area,
+        bedrooms=bedrooms,
+        parking_spaces=parking,
+        neighborhood=text(_plain(bold)) if bold is not None else None,
+        extra={"zero_reported": zeros} if zeros else {},
+    )
+
+
+def _articles(row: Any) -> list[list[Any]]:
+    return [
+        element
+        for element in _elements(row)
+        if element[1] == "article" and element[3].get("className") == "imovel-ld"
+    ]
+
+
+def _last_page(html: str) -> int | None:
+    numbers = [int(n) for n in _PAGE_LINK.findall(html)]
+    return max(numbers) if numbers else None
+
+
+def _total(row: Any) -> int | None:
+    """The count in the search title ("521 apartamentos para alugar ...")."""
+    box = _find(row, "div", "titulo-busca-ld")
+    heading = _find(box, "h1") if box is not None else None
+    if heading is None:
+        return None
+    match = _TOTAL.match(_plain(heading))
+    return count(match.group(1)) if match else None
+
+
+def parse_search_page(html: str) -> tuple[list[Listing], int | None, list[str], int | None]:
+    """(listings on this page, last page number when the page links to it, problems
+    with single results, the search's total when its title says it). A listing
+    code repeated on the page keeps its first sighting."""
+    listings: list[Listing] = []
+    problems: list[str] = []
+    seen: set[str] = set()
+    total: int | None = None
+    rows = _rows(_flight_text(html))
+    by_id: dict[str, Any] = {}
+    for row_id, raw in rows:
+        by_id.setdefault(row_id, raw)  # a reference goes to the first row of that id
+    for row_id, raw in rows:
+        try:
+            row = _inline(raw, by_id, (row_id,))
+            if total is None:
+                total = _total(row)
+            articles = _articles(row)
+        except RESULT_ERRORS as exc:
+            problems.append(f"skipped a result: {type(exc).__name__}: {exc}")
+            continue
+        for article in articles:
+            try:
+                listing = _listing(article)
+            except RESULT_ERRORS as exc:
+                problems.append(f"skipped a result: {type(exc).__name__}: {exc}")
+                continue
+            if listing.source_id in seen:
+                continue
+            seen.add(listing.source_id)
+            listings.append(listing)
+    return listings, _last_page(html), problems, total
+
+
+class LeindeckerCollector:
+    name = "leindecker"
+
+    def collect(self, client: PoliteClient, search: Search) -> CollectResult:
+        result = CollectResult()
+        if search.mode != "rent":
+            result.note = "only rent searches are supported for this site so far"
+            return result
+        problems: list[str] = []
+        page = 1
+        last: int | None = None
+        try:
+            while True:
+                url = search_url(search, page)
+                response = client.get(url, cache=False)
+                if response.status != 200:
+                    raise CollectorError(f"HTTP {response.status} for {url}")
+                listings, page_last, page_problems, total = parse_search_page(response.text())
+                problems += page_problems
+                if page == 1:
+                    last = page_last
+                    result.reported_total = total
+                    if not listings and total is None:
+                        problems.append(
+                            "no listing and no total on the first page: the layout may have changed"
+                        )
+                before = len(result.listings)
+                for listing in listings:
+                    result.add(listing)
+                if len(result.listings) == before:
+                    break  # an empty page, or one that repeats what was read
+                if last is None or page >= last:
+                    break
+                if page >= MAX_PAGES:
+                    problems.append(f"stopped at the limit of {MAX_PAGES} pages")
+                    break
+                page += 1
+        except (FetchError, CollectorError) as exc:
+            problems.append(f"stopped on page {page}: {exc}")
+        complete, why = completeness(len(result.listings), result.reported_total)
+        result.complete = complete and not problems
+        result.note = "; ".join(problems + ([why] if why else []))
+        return result
+
+    def read(self, client: PoliteClient, listing: Listing) -> ListingPage:
+        """Read one listing page; raises FetchError or CollectorError."""
+        response = client.get(listing.url, cache=False)
+        if response.status in (404, 410):
+            # Removed only when the body is the site's "not found" page.
+            if _NOT_FOUND.search(response.text()):
+                return ListingPage(None, (), None, removed=True)
+            raise CollectorError(f"HTTP {response.status} for {listing.url}")
+        if response.status != 200:
+            raise CollectorError(f"HTTP {response.status} for {listing.url}")
+        return parse_listing_page(response.text(), listing.source_id)
+
+
+# -- one listing page (stage 3) -------------------------------------------------
+
+
+def _listing_nodes(html: str) -> list[dict[str, Any]]:
+    nodes = []
+    for block in _JSON_LD.findall(html):
+        try:
+            data = json.loads(block)
+        except (ValueError, RecursionError):
+            continue
+        for candidate in data if isinstance(data, list) else [data]:
+            if isinstance(candidate, dict) and candidate.get("@type") == "RealEstateListing":
+                nodes.append(candidate)
+    return nodes
+
+
+def _description(raw: Any) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    broken = _BREAK_TAGS.sub("\n", raw)
+    plain = unescape(_ANY_TAG.sub("", broken))
+    lines = [re.sub(r"\s+", " ", line).strip() for line in plain.splitlines()]
+    cleaned = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+    return cleaned or None
+
+
+def parse_listing_page(html: str, code: str | None = None) -> ListingPage:
+    """What one Leindecker listing page says. ``code`` picks the listing when the
+    page holds more than one RealEstateListing. Raises CollectorError when the
+    page has no RealEstateListing."""
+    nodes = _listing_nodes(html)
+    if not nodes:
+        raise CollectorError("no RealEstateListing in the listing page")
+    node = next(
+        (n for n in nodes if code is not None and text(n.get("identifier")) == code),
+        nodes[0],
+    )
+    identifier = text(node.get("identifier"))
+    url = text(node.get("url"))
+    if not identifier or not url:
+        raise CollectorError("the listing page has no identifier or URL")
+    offers = node.get("offers")
+    if isinstance(offers, list):
+        offers = offers[0] if offers else {}
+    offer = mapping(offers)
+    address = mapping(node.get("address"))
+    size = mapping(node.get("floorSize"))
+    zeros: list[str] = []
+    try:
+        rent = stated_fee(offer.get("price"), "rent", zeros)
+        listing = Listing(
+            source="leindecker",
+            source_id=identifier,
+            url=url,
+            title=text(node.get("name")),
+            rent=rent,
+            area_m2=number(size.get("value")),
+            bedrooms=count(node.get("numberOfRooms")),
+            neighborhood=text(address.get("streetAddress")),
+            city=text(address.get("addressLocality")),
+            extra={"zero_reported": zeros} if zeros else {},
+        )
+    except RESULT_ERRORS as exc:
+        raise CollectorError(f"unexpected listing page data: {exc!r}") from None
+    return ListingPage(
+        description=_description(node.get("description")),
+        site_features=(),
+        listing=listing,
+        page_code=identifier,
+    )
