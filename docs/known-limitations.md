@@ -60,8 +60,11 @@ path in every command (`status` already does).
 a `buy` search ends as a partial run with that reason instead of guessing.
 *Fix:* check each site's purchase search pages and add them.
 
-**L17. Guarida splits by whole reais.** A rent with cents, or more than 15
-listings at the same price, cannot be separated, and the run is partial.
+**L17. Guarida splits by whole reais.** When more than 15 listings share one
+price, the search is read again sorted by smallest and by largest area, which
+covers up to 30 of them when their areas differ. A rent with cents, more than
+30 listings at one price, or tied listings that also share an area may not be
+separated; the run then says how many were read and is partial.
 *Fix:* split by a second filter (bedrooms or neighborhood) when prices tie.
 
 **L18. Auxiliadora reads at most 100 pages**, and when only the JSON-LD is

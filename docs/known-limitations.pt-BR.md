@@ -63,9 +63,12 @@ caminho absoluto em todo comando (`status` já mostra).
 uma busca `buy` termina como rodada parcial com esse motivo, em vez de chutar.
 *Correção:* conferir as páginas de busca de compra de cada site e acrescentá-las.
 
-**L17. A Guarida divide por reais inteiros.** Um aluguel com centavos, ou mais
-de 15 anúncios com o mesmo preço, não pode ser separado, e a rodada fica
-parcial.
+**L17. A Guarida divide por reais inteiros.** Quando mais de 15 anúncios têm o
+mesmo preço, a busca é lida de novo ordenada pela menor e pela maior área, o
+que cobre até 30 deles quando as áreas são diferentes. Um aluguel com centavos,
+mais de 30 anúncios com o mesmo preço, ou anúncios empatados que também têm a
+mesma área podem não ser separados; a rodada então diz quantos foram lidos e
+fica parcial.
 *Correção:* dividir por um segundo filtro (quartos ou bairro) quando os preços
 empatam.
 

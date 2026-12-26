@@ -127,14 +127,41 @@ def guarida_html(items, total) -> str:
     )
 
 
-def guarida_site(rents: list[int]) -> FakeSite:
-    inventory = [guarida_item(i, r) for i, r in enumerate(rents)]
+def guarida_site(
+    rents: list[int],
+    *,
+    areas: list[int] | None = None,
+    honors_order: bool = True,
+    blocks: str | None = None,
+    no_url: tuple[int, ...] = (),
+) -> FakeSite:
+    """A fake Guarida: filters by price, shows 15 per search, and honors the
+    smallest/largest area orders (listing i has area ``areas[i]``, by default
+    40 + i m²). ``blocks`` names an order answered with HTTP 403; listings in
+    ``no_url`` have no link."""
+    areas = areas or [40 + i for i in range(len(rents))]
+    inventory = []
+    for i, rent in enumerate(rents):
+        item = guarida_item(i, rent, **({"url": ""} if i in no_url else {}))
+        item["propriedades"] = [
+            p if p["slug"] != "area" else {"slug": "area", "valor": str(areas[i])}
+            for p in item["propriedades"]
+        ]
+        inventory.append((areas[i], rent, item))
 
     def pages(url):
         q = {k: v[0] for k, v in parse_qs(urlsplit(url).query).items()}
+        order = q.get("ordenacao")
+        if order is not None and order == blocks:
+            return RawResponse(403, url, {}, b"forbidden")
         low, high = int(q.get("valorMinimo", 0)), int(q.get("valorMaximo", 10**9))
-        found = [it for it, r in zip(inventory, rents, strict=True) if low <= r <= high]
-        return html_page(guarida_html(found[:15], len(found)))
+        found = [(area, item) for area, rent, item in inventory if low <= rent <= high]
+        if honors_order and order == "menor-area":
+            found.sort(key=lambda pair: pair[0])
+        elif honors_order and order == "maior-area":
+            found.sort(key=lambda pair: -pair[0])
+        items = [item for _, item in found]
+        return html_page(guarida_html(items[:15], len(items)))
 
     return FakeSite(pages)
 
@@ -159,12 +186,51 @@ def test_guarida_splits_price_ranges_until_each_fits_one_page():
     assert len(site.calls) < 20
 
 
-def test_guarida_same_price_beyond_one_page_is_partial():
+def test_guarida_same_price_on_two_pages_is_read_by_area_orders():
     site = guarida_site([1500] * 20)
     result = gu.GuaridaCollector().collect(site.client(), rent_search())
+    assert result.complete, result.note
+    assert len(result.listings) == 20
+    orders = [c for c in site.calls if "ordenacao=" in c]
+    assert len(orders) == 2  # smallest and largest area
+
+
+@pytest.mark.parametrize(
+    "options",
+    [{"areas": [60] * 20}, {"honors_order": False}],
+    ids=["same-area", "order-ignored"],
+)
+def test_guarida_tie_the_orders_cannot_separate_is_partial(options):
+    site = guarida_site([1500] * 20, **options)
+    result = gu.GuaridaCollector().collect(site.client(), rent_search())
     assert not result.complete
-    assert "more than one page" in result.note
-    assert len(result.listings) == 15  # what was read is kept
+    assert "20 results at R$ 1500: read 15 of them" in result.note
+    assert len(result.listings) == 15
+
+
+def test_guarida_tie_blocked_midway_keeps_what_was_read():
+    site = guarida_site([1000, 1500] + [1500] * 19, blocks="maior-area")
+    result = gu.GuaridaCollector().collect(site.client(), rent_search())
+    assert not result.complete
+    assert result.note.startswith("stopped:")
+    assert len(result.listings) == 16  # R$ 1000 and the 15 by smallest area
+
+
+def test_guarida_tied_result_without_link_is_not_counted_as_read():
+    site = guarida_site([1500] * 16, no_url=(0,))
+    result = gu.GuaridaCollector().collect(site.client(), rent_search())
+    assert not result.complete
+    assert "16 results at R$ 1500: read 15 of them" in result.note
+    assert result.note.count("skipped a result") == 1
+    assert len(result.listings) == 15
+
+
+def test_guarida_same_price_beyond_two_pages_is_partial():
+    site = guarida_site([1500] * 35)
+    result = gu.GuaridaCollector().collect(site.client(), rent_search())
+    assert not result.complete
+    assert "35 results at R$ 1500: read 30 of them" in result.note
+    assert len(result.listings) == 30  # what was read is kept
 
 
 def test_guarida_halves_that_do_not_add_up_are_partial():

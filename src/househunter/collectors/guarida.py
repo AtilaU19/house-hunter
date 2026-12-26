@@ -50,7 +50,11 @@ MAX_QUERIES = 150
 _TYPES = {"apartment": ["apartamento"], "penthouse": ["cobertura"], "studio": ["kitnet"]}
 
 
-def search_url(search: Search, low: int, high: int | None) -> str:
+# Orders the site offers that tell listings of one price apart.
+TIE_ORDERS = ("menor-area", "maior-area")
+
+
+def search_url(search: Search, low: int, high: int | None, order: str | None = None) -> str:
     """URL of one search; ``low``/``high`` are whole reais, inclusive."""
     words: list[str] = []
     for kind in search.property_types:
@@ -65,6 +69,8 @@ def search_url(search: Search, low: int, high: int | None) -> str:
         params["valorMaximo"] = high
     if search.min_bedrooms > 1:
         params["quartos"] = search.min_bedrooms  # "at least", as on the site
+    if order is not None:
+        params["ordenacao"] = order
     return BASE_URL + path + ("?" + urlencode(params) if params else "")
 
 
@@ -178,7 +184,7 @@ class GuaridaCollector:
         try:
             total = self._range(client, search, 0, top, result, problems)
         except (FetchError, CollectorError) as exc:
-            result.note = f"stopped: {exc}"
+            result.note = "; ".join([f"stopped: {exc}", *problems])
             return result
         result.reported_total = total
         complete, why = completeness(len(result.listings), total)
@@ -195,19 +201,7 @@ class GuaridaCollector:
         result: CollectResult,
         problems: list[str],
     ) -> int:
-        self._queries += 1
-        if self._queries > MAX_QUERIES:
-            raise CollectorError(f"more than {MAX_QUERIES} range queries; stopping")
-        url = search_url(search, low, high)
-        response = client.get(url, cache=False)  # results change; never stored
-        if response.status != 200:
-            raise CollectorError(f"HTTP {response.status} for {url}")
-        total, found = parse_search_page(response.text())
-        for item in found:
-            try:
-                result.add(to_listing(item))
-            except RESULT_ERRORS as exc:
-                problems.append(f"skipped a result: {type(exc).__name__}: {exc}")
+        total, found, keys = self._search(client, search_url(search, low, high), result, problems)
         if total < len(found):
             problems.append(f"R$ {low}-{high}: {len(found)} results shown but {total} reported")
             return total
@@ -222,7 +216,19 @@ class GuaridaCollector:
             problems.append(f"{total} results and no max price to split them by")
             return total
         if high <= low:
-            problems.append(f"{total} results at R$ {low}: more than one page")
+            # One price, more than one page: the site offers no page
+            # parameter, but its smallest-area and largest-area orders show
+            # the two ends of the list; together they cover up to two pages.
+            # Only listings that were kept count as read.
+            seen = set(keys)
+            for order in TIE_ORDERS:
+                url = search_url(search, low, high, order)
+                again, _, keys = self._search(client, url, result, problems)
+                if again != total:
+                    problems.append(f"R$ {low}: {again} results by area order, not {total}")
+                seen.update(keys)
+            if len(seen) < total:
+                problems.append(f"{total} results at R$ {low}: read {len(seen)} of them")
             return total
         middle = (low + high) // 2
         below = self._range(client, search, low, middle, result, problems)
@@ -230,6 +236,31 @@ class GuaridaCollector:
         if below + above != total:
             problems.append(f"R$ {low}-{high}: halves add up to {below + above}, not {total}")
         return total
+
+    def _search(
+        self, client: PoliteClient, url: str, result: CollectResult, problems: list[str]
+    ) -> tuple[int, list[dict[str, Any]], set[str]]:
+        """Fetch one search page and keep its results; returns the reported
+        total, the items shown and the keys of the listings kept from them."""
+        self._queries += 1
+        if self._queries > MAX_QUERIES:
+            raise CollectorError(f"more than {MAX_QUERIES} range queries; stopping")
+        response = client.get(url, cache=False)  # results change; never stored
+        if response.status != 200:
+            raise CollectorError(f"HTTP {response.status} for {url}")
+        total, found = parse_search_page(response.text())
+        keys: set[str] = set()
+        for item in found:
+            try:
+                listing = to_listing(item)
+            except RESULT_ERRORS as exc:
+                problem = f"skipped a result: {type(exc).__name__}: {exc}"
+                if problem not in problems:  # the same result seen again
+                    problems.append(problem)
+                continue
+            result.add(listing)
+            keys.add(listing.key)
+        return total, found, keys
 
     def read(self, client: PoliteClient, listing: Listing) -> ListingPage:
         """Read one listing page; raises FetchError or CollectorError."""
