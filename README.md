@@ -57,6 +57,8 @@ property (on several sites, or twice on one) and which share a building.
 coordinates, and `house-hunter flood` measures its distance to each flood layer
 (both download their public layers once into `data_dir/layers`).
 `house-hunter score` applies the filters, scores each property and ranks them.
+`house-hunter sheet` writes the ranking to the `.xlsx` file and, when configured,
+to a Google Sheet; `house-hunter all` runs every step in order.
 `house-hunter status` shows how many listings are
 active or gone and the latest collection runs.
 
@@ -126,9 +128,34 @@ the User-Agent, and how long downloaded pages are reused (`cache_hours`; `0`
 turns the cache off). A site whose `robots.txt` cannot be read is skipped; one
 that answers it with 403 or 429 counts as a block.
 
-The Google Sheet id goes only in `config/local.yaml`. The service account key
-file stays outside the repository; its path is read from the environment
-variable named in `output.credentials_env`.
+### The spreadsheet
+
+`house-hunter sheet` writes one row per property to the tab `output.tab`, with
+column names in `output.language` (`en` or `pt-BR`). Rows are matched by the ID
+column. House Hunter writes only its own columns: any other column (Status,
+visit notes, anything you add) is kept as it is, attached to its row, and a
+property that goes offline keeps its row, marked as offline. A tab that already
+has data but no ID column was not written by House Hunter and is refused, so an
+existing sheet is never overwritten by mistake.
+
+The `.xlsx` file (`output.xlsx_path`) is always written, with values only.
+Every previous version is kept next to it as `<name>.<date-time>.xlsx`, and a
+file with something a values-only rewrite would lose (formulas, merged cells,
+validation, conditional formatting, charts, comments) is refused instead of
+flattened. In the Google Sheet only House Hunter's own cells are written, so
+your cells, formulas and formatting there are never sent back.
+
+To also write to a Google Sheet:
+
+1. `pip install -e ".[sheets]"` (google-auth and requests).
+2. Create a service account in Google Cloud, download its key file and keep it
+   outside the repository; share the spreadsheet with the service account's
+   e-mail (editor).
+3. Put the spreadsheet id in `output.google_sheet_id` in `config/local.yaml`,
+   and the key file path in the environment variable named by
+   `output.credentials_env` (default `GOOGLE_APPLICATION_CREDENTIALS`).
+
+Only that spreadsheet and tab are written.
 
 ## Roadmap
 
@@ -141,7 +168,7 @@ variable named in `output.credentials_env`.
 | 4 | Duplicate detection ✅ |
 | 5 | Official neighborhood and distance to flood layers ✅ |
 | 6 | Filters, access to places, price reference and score ✅ |
-| 7 | Google Sheets output that preserves your columns, plus `.xlsx` |
+| 7 | Google Sheets output that preserves your columns, plus `.xlsx` ✅ |
 | 8 | Interactive map inside the sheet (Apps Script + Leaflet) |
 | 9 | More collectors |
 

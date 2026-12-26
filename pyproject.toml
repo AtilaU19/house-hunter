@@ -22,6 +22,8 @@ classifiers = [
 [project.optional-dependencies]
 # ruff is pinned so that the formatting check gives the same result locally and in CI
 dev = ["pytest>=7", "ruff==0.17.8"]
+# Only for writing to a Google Sheet (a service account); the .xlsx file needs nothing.
+sheets = ["google-auth>=2.20", "requests>=2.28"]
 
 [project.scripts]
 house-hunter = "househunter.cli:main"

@@ -172,6 +172,34 @@ formas não: os pontos de orçamento caem de 75 % a 100 % do orçamento, os de
 preço por m² de 80 % a 120 % da referência (100 % na compra), os de acesso do
 limite a 3× o limite.
 
+## Planilha (`src/househunter/sheet.py`, `xlsx.py`, `table.py`)
+
+**L39. O arquivo `.xlsx` guarda só valores.** O Caçador de Casas se recusa a
+regravar um arquivo com fórmulas, células mescladas, validação, formatação
+condicional, gráficos ou comentários (ele os perderia), então essas anotações
+devem ficar na planilha do Google ou em outro arquivo. A formatação das células
+(fontes, cores, formatos de data) não é mantida: datas voltam como números. Cada
+versão anterior fica guardada como `<nome>.<data-hora>.xlsx`; apague as antigas
+à mão.
+
+**L41. Edições nas colunas do Caçador de Casas durante uma rodada são
+substituídas.** A aba é lida e depois as colunas do Caçador de Casas são
+gravadas; uma mudança feita nesse intervalo numa dessas colunas é substituída.
+As suas colunas nunca são gravadas.
+
+**L42. Imóveis novos entram no fim**; a posição é uma coluna. Ordene por ela na
+planilha.
+
+**L44. Os IDs são comparados exatamente.** Um ID redigitado à mão (outra caixa,
+um erro de digitação) deixa de casar com o imóvel: a linha e as anotações
+ficam, e o imóvel ganha uma linha nova. Se isso acontecer, copie as anotações à
+mão.
+
+**L43. Uma coluna do Caçador de Casas renomeada passa a ser sua.** O Caçador de
+Casas acrescenta a coluna dele de novo no fim e passa a gravar lá; a cópia
+renomeada fica com os valores antigos. A troca de `output.language` é tratada
+(as colunas são renomeadas).
+
 ## Gate de revisão (`.claude/skills/commit-review/`)
 
 **L9. O gate não tem testes automatizados.** Foi conferido à mão em

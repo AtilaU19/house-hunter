@@ -60,7 +60,9 @@ mesmo prédio. `house-hunter locate` põe cada anúncio no seu bairro oficial a
 partir das coordenadas, e `house-hunter flood` mede a distância dele a cada
 camada de enchente (os dois baixam uma vez as camadas públicas para
 `data_dir/layers`). `house-hunter score` aplica os filtros, dá a nota de cada
-imóvel e monta o ranking. `house-hunter status` mostra quantos imóveis
+imóvel e monta o ranking. `house-hunter sheet` grava o ranking no arquivo `.xlsx`
+e, se configurado, numa planilha do Google; `house-hunter all` roda todas as
+etapas em ordem. `house-hunter status` mostra quantos imóveis
 estão ativos ou saíram do ar e as últimas rodadas de coleta.
 
 ## Coletores
@@ -132,9 +134,35 @@ são reaproveitadas (`cache_hours`; `0` desliga o cache). Um site cujo
 `robots.txt` não pode ser lido é pulado; um que responde a ele com 403 ou 429
 conta como bloqueio.
 
-O ID da planilha do Google vai só em `config/local.yaml`. O arquivo da chave da
-conta de serviço fica fora do repositório; o caminho dele é lido da variável de
-ambiente indicada em `output.credentials_env`.
+### A planilha
+
+`house-hunter sheet` grava uma linha por imóvel na aba `output.tab`, com os
+nomes das colunas em `output.language` (`en` ou `pt-BR`). As linhas são
+casadas pela coluna ID. O Caçador de Casas grava só as colunas dele: qualquer
+outra coluna (Status, notas da visita, o que você acrescentar) fica como está,
+presa à sua linha, e um imóvel que sai do ar mantém a linha, marcado como fora
+do ar. Uma aba que já tem dados mas não tem a coluna ID não foi escrita pelo
+Caçador de Casas e é recusada, então uma planilha existente nunca é
+sobrescrita por engano.
+
+O arquivo `.xlsx` (`output.xlsx_path`) é sempre gravado, só com valores. Cada
+versão anterior fica guardada ao lado como `<nome>.<data-hora>.xlsx`, e um
+arquivo com algo que uma regravação só com valores perderia (fórmulas, células
+mescladas, validação, formatação condicional, gráficos, comentários) é recusado
+em vez de achatado. Na planilha do Google, só as células do Caçador de Casas são
+gravadas, então as suas células, fórmulas e formatação ali nunca são reenviadas.
+
+Para gravar também numa planilha do Google:
+
+1. `pip install -e ".[sheets]"` (google-auth e requests).
+2. Crie uma conta de serviço no Google Cloud, baixe o arquivo da chave e
+   guarde-o fora do repositório; compartilhe a planilha com o e-mail da conta
+   de serviço (editor).
+3. Ponha o ID da planilha em `output.google_sheet_id` no `config/local.yaml`, e
+   o caminho do arquivo da chave na variável de ambiente indicada em
+   `output.credentials_env` (padrão `GOOGLE_APPLICATION_CREDENTIALS`).
+
+Só essa planilha e essa aba são gravadas.
 
 ## Roteiro
 
@@ -147,7 +175,7 @@ ambiente indicada em `output.credentials_env`.
 | 4 | Remoção de repetidos ✅ |
 | 5 | Bairro oficial e distância às camadas de enchente ✅ |
 | 6 | Filtros, acesso aos locais, referência de preço e score ✅ |
-| 7 | Planilha do Google que preserva as suas colunas, e `.xlsx` |
+| 7 | Planilha do Google que preserva as suas colunas, e `.xlsx` ✅ |
 | 8 | Mapa interativo dentro da planilha (Apps Script + Leaflet) |
 | 9 | Mais coletores |
 

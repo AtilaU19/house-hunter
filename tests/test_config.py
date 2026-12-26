@@ -168,8 +168,8 @@ def test_cli_reports_invalid_config(tmp_path, capsys):
 
 
 def test_cli_planned_step_is_explicit(capsys):
-    assert main(["--config", str(EXAMPLE), "sheet"]) == 2
-    assert "planned for stage 7" in capsys.readouterr().err
+    assert main(["--config", str(EXAMPLE), "map"]) == 2
+    assert "planned for stage 8" in capsys.readouterr().err
 
 
 # --- regressions found by the first review -------------------------------

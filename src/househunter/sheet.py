@@ -1,0 +1,460 @@
+"""The sheet step (stage 7): the ranking as a spreadsheet.
+
+One row per property, matched to the existing rows by the ID column. House
+Hunter writes only its own columns; every other column (Status, visit notes,
+anything a person adds) is kept as it is, attached to its row. A property no
+longer in the results keeps its row, marked as offline. A tab that already has
+data but no ID column was not written by House Hunter and is refused.
+
+The .xlsx file is always written; the Google Sheet only when
+``output.google_sheet_id`` is set (needs the optional "sheets" dependencies and
+a service account whose key file path is in the environment variable named by
+``output.credentials_env``).
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+from urllib.parse import quote
+
+from househunter.config import Config
+from househunter.models import Listing
+from househunter.read import current
+from househunter.state import StateStore
+from househunter.table import TableError, column_index, merge
+from househunter.xlsx import content_lost_on_rewrite, read_xlsx, sheet_names, write_xlsx
+
+NOT_INFORMED = {"en": "N/I", "pt-BR": "N/I"}
+YES_NO = {"en": ("Yes", "No"), "pt-BR": ("Sim", "Não")}
+ACTIVE = {"en": "active", "pt-BR": "ativo"}
+OFFLINE = {"en": "offline", "pt-BR": "fora do ar"}
+
+# Column ids and their names per language. Order = order of a new sheet.
+COLUMNS: list[tuple[str, str, str]] = [
+    ("id", "ID", "ID"),
+    ("position", "Rank", "Posição"),
+    ("score", "Score", "Nota"),
+    ("passes", "Passes the filters", "Passa nos filtros"),
+    ("tier", "Tier", "Faixa"),
+    ("neighborhood", "Neighborhood (official)", "Bairro (oficial)"),
+    ("address", "Address", "Endereço"),
+    ("price", "Rent / price", "Aluguel / preço"),
+    ("condo_fee", "Condo fee", "Condomínio"),
+    ("property_tax", "Property tax (month)", "IPTU (mês)"),
+    ("other_fees", "Other fees", "Taxas"),
+    ("total", "Monthly total", "Total mensal"),
+    ("area", "Area (m²)", "Área (m²)"),
+    ("bedrooms", "Bedrooms (site)", "Quartos (site)"),
+    ("bedrooms_text", "Bedrooms (text)", "Dormitórios (texto)"),
+    ("bathrooms", "Bathrooms", "Banheiros"),
+    ("parking", "Parking", "Vagas"),
+    ("floor", "Floor", "Andar"),
+    ("elevator", "Elevator", "Elevador"),
+    ("furnished", "Furnished", "Mobiliado"),
+    ("pets", "Pets", "Aceita animais"),
+    ("flood", "Flood distance (m)", "Distância da enchente (m)"),
+    ("access", "Distance to places (km)", "Distância aos locais (km)"),
+    ("to_confirm", "To confirm", "A confirmar"),
+    ("failures", "Fails", "Reprovado por"),
+    ("link", "Link", "Link"),
+    ("other_links", "Other listings", "Outros anúncios"),
+    ("listing_status", "Listing status", "Situação do anúncio"),
+]
+LINK_COLUMNS = ("link",)
+
+# The few English labels of the score, translated for the sheet.
+_PT_LABELS = {
+    "monthly total above budget": "total mensal acima do orçamento",
+    "price above budget": "preço acima do orçamento",
+    "condo fee above limit": "condomínio acima do limite",
+    "too few bedrooms": "poucos quartos",
+    "text states fewer bedrooms": "o texto diz menos dormitórios",
+    "too few bathrooms": "poucos banheiros",
+    "area below minimum": "área abaixo do mínimo",
+    "property type": "tipo de imóvel",
+    "no parking": "sem vaga",
+    "excluded neighborhood": "bairro excluído",
+    "rent": "aluguel",
+    "price": "preço",
+    "condo fee": "condomínio",
+    "monthly total (fees not informed)": "total mensal (taxas não informadas)",
+    "bedrooms": "quartos",
+    "bedrooms (text does not confirm)": "dormitórios (o texto não confirma)",
+    "bathrooms": "banheiros",
+    "area": "área",
+    "parking": "vaga",
+    "neighborhood": "bairro",
+    "neighborhood tier": "faixa do bairro",
+    "flood distance": "distância da enchente",
+    "price per m2": "preço por m²",
+    "elevator or floor": "elevador ou andar",
+}
+
+
+def column_names(language: str) -> dict[str, str]:
+    return {cid: (en if language == "en" else pt) for cid, en, pt in COLUMNS}
+
+
+def _label(text: str, language: str) -> str:
+    if language != "pt-BR":
+        return text
+    if text in _PT_LABELS:
+        return _PT_LABELS[text]
+    if text.startswith("near flood area ("):
+        return "perto da enchente (" + text[len("near flood area (") :]
+    if text.startswith("access to "):
+        rest = text[len("access to ") :].replace(
+            " (transit not evaluated)", " (ônibus não avaliado)"
+        )
+        return "acesso a " + rest
+    return text
+
+
+def _value(value: Any, language: str) -> Any:
+    """A cell value: None stays "N/I", whole floats become ints, bools Yes/No."""
+    if value is None:
+        return NOT_INFORMED[language]
+    if isinstance(value, bool):
+        return YES_NO[language][0 if value else 1]
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    if isinstance(value, float):
+        return round(value, 2)
+    return value
+
+
+def _address(listing: Listing) -> str | None:
+    parts = [p for p in (listing.street, listing.number) if p]
+    return ", ".join(parts) or None
+
+
+def _furnished(value: str | None, language: str) -> Any:
+    if value is None:
+        return None
+    if language == "pt-BR":
+        return {"yes": "Sim", "semi": "Semimobiliado", "no": "Não"}.get(value, value)
+    return {"yes": "Yes", "semi": "Semi-furnished", "no": "No"}.get(value, value)
+
+
+def build_rows(cfg: Config, store: StateStore) -> list[dict[str, Any]]:
+    """The managed cells of each property in the last score run, keyed by
+    column id (see COLUMNS), values ready for the sheet."""
+    lang = cfg.output.language
+    rows = []
+    for entry in store.results():
+        key = entry["key"]
+        listing = store.get(key)
+        if listing is None:
+            continue
+        details = store.details(key)
+        here = current(listing, details)
+        features = (details or {}).get("features") or {}
+        result = entry["result"]
+        location = store.location(key) or {}
+        flood = store.flood(key)
+        price = here.rent if cfg.mode == "rent" else here.sale_price
+        flood_text = (
+            "; ".join(
+                f"{layer}: {'> 20000' if d is None else round(d)}" for layer, d in flood.items()
+            )
+            if flood
+            else None
+        )
+        access_text = "; ".join(
+            f"{name}: {'?' if km is None else round(km, 1)}"
+            for name, km in result.get("access_km", {}).items()
+        )
+        others = [store.get(k) for k in entry["members"] if k != key]
+        values: dict[str, Any] = {
+            "id": entry["group_id"],
+            "position": entry["position"],
+            "score": result["score"],
+            "passes": result["passes"] and not entry["capped"],
+            "tier": result["tier"],
+            "neighborhood": location.get("neighborhood"),
+            "address": _address(here),
+            "price": price,
+            "condo_fee": here.condo_fee,
+            "property_tax": here.property_tax,
+            "other_fees": here.other_fees,
+            "total": result["monthly_total"] if result["total_complete"] else None,
+            "area": here.area_m2,
+            "bedrooms": here.bedrooms,
+            "bedrooms_text": features.get("bedrooms_stated"),
+            "bathrooms": here.bathrooms,
+            "parking": here.parking_spaces,
+            "floor": features.get("floor"),
+            "elevator": features.get("elevator"),
+            "furnished": _furnished(features.get("furnished"), lang),
+            "pets": features.get("pets"),
+            "flood": flood_text,
+            "access": access_text or None,
+            "to_confirm": "; ".join(_label(t, lang) for t in result["to_confirm"]) or "",
+            "failures": "; ".join(_label(t, lang) for t in result["failures"])
+            + (
+                ("; " if result["failures"] else "")
+                + ("limite por prédio" if lang == "pt-BR" else "per-building limit")
+                if entry["capped"]
+                else ""
+            ),
+            "link": here.url,
+            "other_links": " ".join(o.url for o in others if o is not None) or "",
+            "listing_status": ACTIVE[lang],
+        }
+        rows.append({cid: _value(v, lang) for cid, v in values.items()})
+    return rows
+
+
+def _as_named(rows: list[dict[str, Any]], names: dict[str, str]) -> list[dict[str, Any]]:
+    return [{names[cid]: v for cid, v in row.items()} for row in rows]
+
+
+def _translate_header(existing: list[list], language: str) -> list[list]:
+    """Managed column names written in the other language are renamed to this
+    one (changing output.language must not duplicate every column)."""
+    if not existing:
+        return existing
+    names = column_names(language)
+    other = {
+        name: names[cid]
+        for lang in ("en", "pt-BR")
+        if lang != language
+        for cid, name in column_names(lang).items()
+    }
+    header = list(existing[0])
+    present = {str(h).strip() for h in header if h is not None}
+    for i, cell in enumerate(header):
+        target = other.get(str(cell).strip()) if isinstance(cell, str) else None
+        if target and target not in present:
+            header[i] = target
+            present.add(target)
+    return [header, *existing[1:]]
+
+
+def merged_table(cfg: Config, existing: list[list], rows: list[dict[str, Any]]) -> list[list]:
+    """The existing table updated with the rows; refuses a foreign tab."""
+    names = column_names(cfg.output.language)
+    existing = _translate_header(existing, cfg.output.language)
+    if existing and any(cell not in (None, "") for row in existing for cell in row):
+        if column_index(existing[0], names["id"]) is None:
+            raise TableError(
+                f"the tab '{cfg.output.tab}' has data but no '{names['id']}' column: it was "
+                "not written by House Hunter, so it is left untouched (choose another "
+                "output.tab)"
+            )
+    if not rows and any(cell not in (None, "") for row in existing[1:] for cell in row):
+        raise SheetError(
+            "there are no results to write (run score first): writing now would mark every "
+            "row as offline"
+        )
+    return merge(
+        existing,
+        [names[c[0]] for c in COLUMNS],
+        names["id"],
+        _as_named(rows, names),
+        gone_column=names["listing_status"],
+        gone_value=OFFLINE[cfg.output.language],
+    )
+
+
+def write_xlsx_output(cfg: Config, rows: list[dict[str, Any]]) -> Path:
+    path = Path(cfg.output.xlsx_path)
+    existing: list[list] = []
+    if path.exists():
+        # An unreadable file or tab stops the step: it is never replaced.
+        if cfg.output.tab in sheet_names(path):
+            existing = read_xlsx(path, cfg.output.tab)
+        lost = content_lost_on_rewrite(path)
+        if lost:
+            raise SheetError(
+                f"{path} has {', '.join(lost)}, which House Hunter cannot keep (it rewrites "
+                "the file with values only). Move them to another file, keep your notes in "
+                "the Google Sheet, or set output.xlsx_path to a new file."
+            )
+    table = merged_table(cfg, existing, rows)
+    link_index = {
+        i
+        for i, name in enumerate(table[0])
+        if name in {column_names(cfg.output.language)[c] for c in LINK_COLUMNS}
+    }
+    sheets = _other_tabs(path, cfg.output.tab) if path.exists() else {}
+    sheets[cfg.output.tab] = table
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        # Every version is kept: a backup is never overwritten.
+        shutil.copy2(path, backup_path(path))
+    write_xlsx(path, sheets, link_columns={cfg.output.tab: link_index})
+    return path
+
+
+def backup_path(path: Path) -> Path:
+    """A new backup file next to the output: <name>.<date-time>[-n].xlsx."""
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    candidate = path.with_name(f"{path.stem}.{stamp}{path.suffix}")
+    n = 1
+    while candidate.exists():
+        candidate = path.with_name(f"{path.stem}.{stamp}-{n}{path.suffix}")
+        n += 1
+    return candidate
+
+
+def _other_tabs(path: Path, tab: str) -> dict[str, list[list]]:
+    """Other tabs of an existing workbook, kept as values (a person may have
+    added tabs to the file)."""
+    return {name: read_xlsx(path, name) for name in sheet_names(path) if name != tab}
+
+
+# -- Google Sheets ------------------------------------------------------------------
+
+SHEETS_API = "https://sheets.googleapis.com/v4/spreadsheets"
+TIMEOUT = 60  # seconds per Sheets API call
+
+
+class SheetError(RuntimeError):
+    """The Google Sheet could not be read or written."""
+
+
+def google_session(cfg: Config) -> Any:
+    """An authorized session for the Sheets API (service account)."""
+    key_path = os.environ.get(cfg.output.credentials_env)
+    if not key_path:
+        raise SheetError(
+            f"set the environment variable {cfg.output.credentials_env} to the path of the "
+            "service account key file (never put the key in the repository)"
+        )
+    try:
+        from google.auth.transport.requests import AuthorizedSession
+        from google.oauth2 import service_account
+    except ImportError:
+        raise SheetError(
+            'the Google Sheet needs the optional dependencies: pip install -e ".[sheets]"'
+        ) from None
+    credentials = service_account.Credentials.from_service_account_file(
+        key_path, scopes=["https://www.googleapis.com/auth/spreadsheets"]
+    )
+    return AuthorizedSession(credentials)
+
+
+def _check(response: Any, what: str) -> Any:
+    if response.status_code >= 400:
+        # Google's error message says why (e.g. the sheet is not shared with
+        # the service account); it carries no credential.
+        detail = ""
+        try:
+            detail = str(response.json().get("error", {}).get("message", ""))[:300]
+        except (ValueError, AttributeError):
+            pass
+        raise SheetError(f"{what}: HTTP {response.status_code} {detail}".strip())
+    return response.json() if response.content else {}
+
+
+def _column_letter(index: int) -> str:
+    """0 -> A, 25 -> Z, 26 -> AA."""
+    letters = ""
+    index += 1
+    while index:
+        index, rest = divmod(index - 1, 26)
+        letters = chr(65 + rest) + letters
+    return letters
+
+
+def write_google_sheet(cfg: Config, rows: list[dict[str, Any]], session: Any) -> int:
+    """Read the tab, merge, write House Hunter's columns. Returns the number of
+    rows of the tab."""
+    sheet_id = cfg.output.google_sheet_id
+    tab = cfg.output.tab
+    base = f"{SHEETS_API}/{quote(str(sheet_id), safe='')}"
+    meta = _check(
+        session.get(f"{base}?fields=sheets.properties.title", timeout=TIMEOUT), "reading the sheet"
+    )
+    titles = [s["properties"]["title"] for s in meta.get("sheets", [])]
+    target = f"'{tab.replace(chr(39), chr(39) * 2)}'"
+    existing: list[list] = []
+    if tab in titles:
+        values = _check(
+            session.get(f"{base}/values/{quote(target, safe='')}?valueRenderOption=FORMULA"),
+            "reading the tab",
+        )
+        existing = values.get("values", [])
+    table = merged_table(cfg, existing, rows)
+    if tab not in titles:
+        _check(
+            session.post(
+                f"{base}:batchUpdate",
+                json={"requests": [{"addSheet": {"properties": {"title": tab}}}]},
+                timeout=TIMEOUT,
+            ),
+            "creating the tab",
+        )
+    # Only House Hunter's columns are sent, column by column, and only for rows
+    # with an ID: a null value leaves the cell as it is (Sheets API), so a
+    # person's cells, formulas and formatting are never sent back or retyped.
+    names = column_names(cfg.output.language)
+    managed = {names[c[0]] for c in COLUMNS}
+    key_at = column_index(table[0], names["id"])
+    data = []
+    for col, name in enumerate(table[0]):
+        if name not in managed:
+            continue
+        cells = [[name]]
+        for row in table[1:]:
+            keyed = key_at is not None and key_at < len(row) and row[key_at] not in (None, "")
+            value = row[col] if keyed and col < len(row) else None
+            cells.append([value])
+        letter = _column_letter(col)
+        data.append({"range": f"{target}!{letter}1:{letter}{len(table)}", "values": cells})
+    _check(
+        session.post(
+            f"{base}/values:batchUpdate",
+            json={"valueInputOption": "RAW", "data": data},
+            timeout=TIMEOUT,
+        ),
+        "writing the tab",
+    )
+    return len(table) - 1
+
+
+@dataclass(frozen=True)
+class SheetOutcome:
+    rows: int
+    xlsx: Path
+    google: bool
+
+    def message(self) -> str:
+        where = f"{self.xlsx}" + (" and the Google Sheet" if self.google else "")
+        return f"{self.rows} properties written to {where}"
+
+
+def run_sheet(
+    cfg: Config,
+    *,
+    store: StateStore | None = None,
+    session: Any = None,
+    report: Callable[[str], None] = print,
+) -> SheetOutcome:
+    own_store = store is None
+    store = store or StateStore(cfg.data_dir / "state.sqlite")
+    try:
+        rows = build_rows(cfg, store)
+    finally:
+        if own_store:
+            store.close()
+    xlsx = write_xlsx_output(cfg, rows)
+    google = False
+    if cfg.output.google_sheet_id:
+        try:
+            write_google_sheet(cfg, rows, session or google_session(cfg))
+        except (SheetError, TableError):
+            raise
+        except Exception as exc:  # noqa: BLE001 - auth and transport errors of google-auth
+            raise SheetError(f"Google Sheets: {type(exc).__name__}: {exc}") from exc
+        google = True
+    outcome = SheetOutcome(len(rows), xlsx, google)
+    report(outcome.message())
+    return outcome

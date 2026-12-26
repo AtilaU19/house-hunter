@@ -20,15 +20,15 @@ from househunter.layers import LayerError
 from househunter.places import run_flood, run_locate
 from househunter.rank import run_score
 from househunter.read import run_read
+from househunter.sheet import SheetError, run_sheet
 from househunter.state import StateError, StateStore
+from househunter.xlsx import XlsxError
 
 DEFAULT_CONFIG = Path("config/local.yaml")
 
 # step name -> (help text, plan stage that implements it)
 PLANNED_STEPS = {
-    "sheet": ("update the Google Sheet (or write the .xlsx file)", 7),
     "map": ("build the Apps Script map code", 8),
-    "all": ("run every step in order", 7),
 }
 
 
@@ -93,6 +93,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("dedup", help="find which listings are the same property")
     sub.add_parser("locate", help="place each listing in its official neighborhood")
     sub.add_parser("score", help="apply the filters, score and rank each property")
+    sub.add_parser("sheet", help="write the ranking to the .xlsx file and the Google Sheet")
+    sub.add_parser("all", help="run every step in order: collect, read, dedup, locate, ...")
     sub.add_parser("flood", help="measure each listing's distance to the flood layers")
     collect = sub.add_parser("collect", help="collect listings from each configured site")
     collect.add_argument(
@@ -137,6 +139,22 @@ def main(argv: list[str] | None = None) -> int:
         try:
             step(cfg)
         except (ValueError, LayerError, FetchError, OSError) as exc:
+            print(exc, file=sys.stderr)
+            return 1
+        except (StateError, sqlite3.Error) as exc:
+            print(f"Cannot use the state database: {exc}", file=sys.stderr)
+            return 1
+        return 0
+    if args.command in ("sheet", "all"):
+        steps = (
+            [run_sheet]
+            if args.command == "sheet"
+            else [run_collection, run_read, run_dedup, run_locate, run_flood, run_score, run_sheet]
+        )
+        try:
+            for step in steps:
+                step(cfg)
+        except (ValueError, LayerError, FetchError, SheetError, XlsxError, OSError) as exc:
             print(exc, file=sys.stderr)
             return 1
         except (StateError, sqlite3.Error) as exc:

@@ -163,6 +163,30 @@ are not: budget points fall from 75 % to 100 % of the budget, price per m² from
 80 % to 120 % of the reference (100 % for purchases), access from the limit to
 3× the limit.
 
+## Spreadsheet (`src/househunter/sheet.py`, `xlsx.py`, `table.py`)
+
+**L39. The `.xlsx` file holds values only.** House Hunter refuses to rewrite a
+file with formulas, merged cells, validation, conditional formatting, charts or
+comments (it would lose them), so such notes belong in the Google Sheet or in
+another file. Cell formatting (fonts, colors, date formats) is not kept: dates
+come back as numbers. Every previous version is kept as
+`<name>.<date-time>.xlsx`; delete old ones by hand.
+
+**L41. Edits to House Hunter's columns during a run are overwritten.** The tab
+is read, then House Hunter's columns are written; a change made in between to
+one of those columns is replaced. Your own columns are never written.
+
+**L42. New properties are appended at the end**; the rank is a column. Sort by
+it in the spreadsheet.
+
+**L44. IDs are matched exactly.** An ID retyped by hand (another case, a
+typo) no longer matches its property: the row and its notes stay, and the
+property gets a new row. Copy notes over by hand if that happens.
+
+**L43. A renamed House Hunter column becomes yours.** House Hunter then adds
+its column again at the end and keeps writing there; the renamed copy keeps its
+old values. Changing `output.language` is handled (the columns are renamed).
+
 ## Review gate (`.claude/skills/commit-review/`)
 
 **L9. The gate has no automated tests.** It was checked by hand against scratch
