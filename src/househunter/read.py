@@ -84,20 +84,53 @@ def outside_filters(listing: Listing, cfg: Config) -> str | None:
         tops = [p for p in (f.max_price, f.max_price_with_parking) if p is not None]
         if tops and listing.sale_price is not None and listing.sale_price > max(tops):
             return "price above the budget"
-    if listing.lat is not None and listing.lon is not None:
-        south, west, north, east = cfg.region.bbox
-        if not (south <= listing.lat <= north and west <= listing.lon <= east):
-            return "outside the region"
     return None
 
 
-def current(listing: Listing, details: dict[str, Any] | None) -> Listing:
+# Where a listing's coordinates fell outside the region (kept for the record).
+OUTSIDE_KEY = "coordinates_outside_region"
+
+
+def within_region(listing: Listing, bbox: tuple[float, float, float, float]) -> Listing:
+    """The listing with coordinates outside the region's bounding box removed:
+    sites put a default point (another state, the country's center) on
+    listings they cannot place, and such a point must not become a
+    neighborhood, a flood distance or a map marker. The original pair is kept
+    in ``extra``."""
+    if listing.lat is None or listing.lon is None:
+        return listing
+    south, west, north, east = bbox
+    if south <= listing.lat <= north and west <= listing.lon <= east:
+        return listing
+    extra = {**listing.extra, OUTSIDE_KEY: [listing.lat, listing.lon]}
+    return replace(listing, lat=None, lon=None, extra=extra)
+
+
+def measured(listing: Listing, location: dict[str, Any] | None) -> bool:
+    """Whether a stored location (and the flood distances measured with it) was
+    computed for the listing's current coordinates. Anything stored for other
+    coordinates (an older version, a point since dropped) is not used."""
+    if not location or listing.lat is None or listing.lon is None:
+        return False
+    lat, lon = location.get("lat"), location.get("lon")
+    if lat is None or lon is None:
+        return False
+    return abs(lat - listing.lat) < 1e-7 and abs(lon - listing.lon) < 1e-7
+
+
+def current(
+    listing: Listing,
+    details: dict[str, Any] | None,
+    region_bbox: tuple[float, float, float, float],
+) -> Listing:
     """The listing with its page filling the gaps of the search results. The
     search results are read on every collection, the page only every
     ``read.refresh_days``, so a value in the results wins (a newer price), and
     the page supplies what the results do not say. A page that said the
     listing was removed is ignored (the listing is active again)."""
     page = details.get("page_listing") if details and not details.get("removed") else None
+    listing = within_region(listing, region_bbox)
+    page = within_region(page, region_bbox) if page is not None else None
     if page is None:
         return listing
     changes = {
@@ -200,6 +233,8 @@ def run_read(
                 description = without_contacts(page.description)
                 features = extract(description, page.site_features)
                 page_listing = page.listing
+                if page_listing is not None:
+                    page_listing = within_region(page_listing, cfg.region.bbox)
                 store.save_details(
                     key,
                     removed=page.removed,

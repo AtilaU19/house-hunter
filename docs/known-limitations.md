@@ -130,9 +130,19 @@ stays without neighborhood and flood distance ("to confirm").
 *Fix:* a geocoding service whose terms and robots.txt allow automated use, or
 an address layer from the city's open data.
 
-**L32. Site coordinates are trusted.** Some sites place a listing at the
-street or neighborhood center rather than the building; such a point can fall
-in a neighboring official neighborhood. Nothing tells the two cases apart.
+**L32. Site coordinates inside the region are trusted.** Coordinates outside
+the region's bounding box are a site's default point (one site puts listings it
+cannot place in another state) and are treated as unknown, with the original
+pair kept in the listing's `extra`. Inside the region, some sites place a
+listing at the street or neighborhood center rather than the building; such a
+point can fall in a neighboring official neighborhood. Nothing tells the two
+cases apart.
+
+**L49. A default point inside the region is not detected.** If a site used,
+say, the city center for listings it cannot place, many unrelated listings
+would share that exact point and be taken at face value.
+*Fix:* treat an exact point shared by many listings with different addresses
+as unknown.
 
 **L33. Flood distances are measured up to 20 km**; farther is recorded as
 "farther than 20 km". The layers are estimates (see the README).

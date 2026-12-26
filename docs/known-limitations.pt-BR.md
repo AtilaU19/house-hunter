@@ -139,9 +139,20 @@ coordenadas fica sem bairro e sem distância da enchente ("a confirmar").
 *Correção:* um serviço de geocodificação cujos termos e robots.txt permitam uso
 automatizado, ou uma camada de endereços dos dados abertos da prefeitura.
 
-**L32. As coordenadas dos sites são aceitas como estão.** Alguns sites põem o
-anúncio no centro da rua ou do bairro, não no prédio; esse ponto pode cair num
-bairro oficial vizinho. Nada distingue os dois casos.
+**L32. As coordenadas dos sites dentro da região são aceitas.** Coordenadas
+fora dos limites da região são o ponto padrão de um site (um deles põe os
+anúncios que não consegue localizar em outro estado) e são tratadas como
+desconhecidas, com o par original guardado em `extra` do anúncio. Dentro da
+região, alguns sites põem o anúncio no centro da rua ou do bairro, não no
+prédio; esse ponto pode cair num bairro oficial vizinho. Nada distingue os dois
+casos.
+
+**L49. Um ponto padrão dentro da região não é detectado.** Se um site usasse,
+por exemplo, o centro da cidade para anúncios que não consegue localizar,
+muitos anúncios diferentes dividiriam esse ponto exato e seriam aceitos como
+estão.
+*Correção:* tratar como desconhecido um ponto exato repetido em muitos anúncios
+com endereços diferentes.
 
 **L33. As distâncias da enchente são medidas até 20 km**; mais longe fica
 registrado como "mais de 20 km". As camadas são estimativas (veja o README).

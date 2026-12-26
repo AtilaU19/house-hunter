@@ -22,6 +22,7 @@ from househunter.read import current, outside_filters, run_read
 from househunter.state import SCHEMA_VERSION, StateStore
 
 ROOT = Path(__file__).resolve().parents[1]
+BBOX = (-30.27, -51.31, -29.93, -51.01)  # the example region
 ROBOTS = b"User-agent: *\nAllow: /\n"
 
 
@@ -159,7 +160,9 @@ def test_keys_to_read_new_first_then_outdated(tmp_path):
         (dict(bedrooms=1), "bedrooms"),
         (dict(property_type="house"), "property type"),
         (dict(rent=9000), "rent above the budget"),
-        (dict(lat=-23.5, lon=-46.6), "outside the region"),
+        # Coordinates outside the region are a site's default point, not a fact:
+        # they never rule a listing out (they are treated as unknown).
+        (dict(lat=-23.5, lon=-46.6), None),
         (dict(bedrooms=None, rent=None, property_type=None), None),  # unknown never rules out
         (dict(), None),
     ],
@@ -171,7 +174,7 @@ def test_outside_filters(change, reason):
 def test_current_fills_gaps_from_the_page_but_search_values_win():
     listing = ad(rent=1500, condo_fee=None, area_m2=60)
     page = ad(rent=1400, condo_fee=300, area_m2=None, parking_spaces=1)
-    merged = current(listing, {"page_listing": page, "removed": False})
+    merged = current(listing, {"page_listing": page, "removed": False}, BBOX)
     # The search price is newer (read on every collection): it wins.
     assert (merged.rent, merged.condo_fee, merged.area_m2, merged.parking_spaces) == (
         1500,
@@ -179,8 +182,8 @@ def test_current_fills_gaps_from_the_page_but_search_values_win():
         60,
         1,
     )
-    assert current(listing, None) == listing
-    assert current(listing, {"page_listing": page, "removed": True}) == listing
+    assert current(listing, None, BBOX) == listing
+    assert current(listing, {"page_listing": page, "removed": True}, BBOX) == listing
 
 
 def test_reappeared_listing_is_read_again(tmp_path):
@@ -588,3 +591,22 @@ def test_auxiliadora_object_without_link_is_not_the_listing():
     page_html = f"<script>self.__next_f.push([1,{json.dumps(stream)}])</script>"
     with pytest.raises(CollectorError):
         aux.parse_listing_page(page_html, "230")
+
+
+def test_within_region_and_current_drop_a_default_point():
+    from househunter.read import OUTSIDE_KEY, within_region
+
+    bbox = cfg().region.bbox
+    far = ad(lat=-13.901082, lon=-50.713422)
+    cleaned = within_region(far, bbox)
+    assert cleaned.lat is None and cleaned.lon is None
+    assert cleaned.extra[OUTSIDE_KEY] == [-13.901082, -50.713422]
+    assert within_region(ad(lat=-30.03, lon=-51.22), bbox).lat == -30.03
+    # A page with a good point fills the gap left by the search's default point.
+    page = ad(lat=-30.04, lon=-51.20)
+    merged = current(far, {"page_listing": page, "removed": False}, bbox)
+    assert (merged.lat, merged.lon) == (-30.04, -51.20)
+    # A point exactly on the region's edge is inside; swapped lat/lon is outside.
+    south, west, north, east = bbox
+    assert within_region(ad(lat=south, lon=west), bbox).lat == south
+    assert within_region(ad(lat=-51.2, lon=-30.03), bbox).lat is None

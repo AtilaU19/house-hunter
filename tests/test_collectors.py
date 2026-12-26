@@ -665,3 +665,25 @@ def test_cli_collect_without_any_collector_exits_1(tmp_path, capsys, monkeypatch
     path.write_text(yaml.safe_dump(data), encoding="utf-8")
     assert main(["-c", str(path), "collect"]) == 1
     assert "no collector yet" in capsys.readouterr().out
+
+
+def test_collection_stores_a_default_point_as_unknown(tmp_path):
+    from househunter.read import OUTSIDE_KEY
+
+    cfg = two_sites()
+    inventory = [aux_item(1, 1800, coordenadas="-13.90108184065817,-50.713421874999995")]
+
+    def pages(url):
+        return html_page(aux_html(inventory, 1))
+
+    with StateStore(tmp_path / "state.sqlite") as store:
+        run_collection(
+            cfg,
+            sources=["auxiliadora"],
+            client=FakeSite(pages).client(),
+            store=store,
+            report=lambda _: None,
+        )
+        stored = store.get("auxiliadora:5001")
+    assert stored.lat is None and stored.lon is None
+    assert stored.extra[OUTSIDE_KEY] == [-13.90108184065817, -50.713421874999995]

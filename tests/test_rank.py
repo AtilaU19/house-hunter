@@ -221,3 +221,31 @@ def test_cli_score(tmp_path, capsys):
     path.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
     assert main(["-c", str(path), "score"]) == 0
     assert "0 properties scored" in capsys.readouterr().out
+
+
+def test_stored_location_and_flood_for_other_coordinates_are_not_used(tmp_path):
+    """Rows written by an older version for a site's default point (outside the
+    region) must not make the property 'far from the flood' or place it."""
+    with StateStore(tmp_path / "s.sqlite") as store:
+        far = listing("auxiliadora", "1", lat=-13.901082, lon=-50.713422)
+        seed(store, far)
+        store.save_location(far.key, -13.901082, -50.713422, "Cidade Baixa")
+        store.save_flood(far.key, {"observed_2024": None, "simulation_5_3m": None})
+        ranked, _ = rank(cfg(), store)
+    (only,) = ranked
+    assert "flood distance" in only.result.to_confirm
+    assert only.result.tier is None and "neighborhood" in only.result.to_confirm
+
+
+def test_two_listings_at_a_default_point_are_not_one_building(tmp_path):
+    from househunter.dedup_step import run_dedup
+
+    with StateStore(tmp_path / "s.sqlite") as store:
+        seed(
+            store,
+            listing("auxiliadora", "1", lat=-13.901082, lon=-50.713422, street=None, number=None),
+            listing("guarida", "2", lat=-13.901082, lon=-50.713422, street=None, number=None),
+        )
+        run_dedup(cfg(), store=store, report=lambda _: None)
+        buildings = {g["building"] for g in store.groups()}
+    assert len(buildings) == 2

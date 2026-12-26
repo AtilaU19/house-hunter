@@ -41,7 +41,10 @@ def run_dedup(
         for listing in store.active():
             details = store.details(listing.key)
             items.append(
-                Item(current(listing, details), details["description"] if details else None)
+                Item(
+                    current(listing, details, cfg.region.bbox),
+                    details["description"] if details else None,
+                )
             )
         groups = group(items)
         store.replace_groups([(g.keys, g.building, g.reasons) for g in groups])

@@ -448,3 +448,21 @@ def test_coordinates_keep_their_precision(tmp_path):
     table = read_xlsx(tmp_path / "out.xlsx", TAB)
     assert by_id(table, "Latitude")["guarida:1"] == -30.043433
     assert by_id(table, "Longitude")["guarida:1"] == -51.18727
+
+
+def test_the_sheet_never_shows_a_point_outside_the_region(tmp_path):
+    config = cfg(tmp_path)
+    with StateStore(tmp_path / "s.sqlite") as store:
+        far = listing("1", lat=-13.901082, lon=-50.713422)
+        run = store.start_run("guarida")
+        store.record(run, far)
+        store.finish_run(run, complete=False)
+        # Rows an older version wrote for that point.
+        store.save_location(far.key, -13.901082, -50.713422, "Cidade Baixa")
+        store.save_flood(far.key, {"observed_2024": None, "simulation_5_3m": None})
+        run_score(config, store=store, report=lambda _: None)
+        run_sheet(config, store=store, report=lambda _: None)
+    table = read_xlsx(tmp_path / "out.xlsx", TAB)
+    assert by_id(table, "Latitude")["guarida:1"] == "N/I"
+    assert by_id(table, "Bairro (oficial)")["guarida:1"] == "N/I"
+    assert by_id(table, "Distância da enchente (m)")["guarida:1"] == "N/I"

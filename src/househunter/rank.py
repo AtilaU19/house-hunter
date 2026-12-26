@@ -19,7 +19,7 @@ from typing import Any
 from househunter.config import Config
 from househunter.dedup_step import run_dedup
 from househunter.models import Listing
-from househunter.read import current
+from househunter.read import current, measured
 from househunter.scoring import Candidate, ScoreResult, evaluate
 from househunter.state import StateStore
 
@@ -109,8 +109,10 @@ def rank(cfg: Config, store: StateStore) -> tuple[list[Ranked], int]:
     locations: dict[str, Any] = {}
     for key, listing in listings.items():
         details[key] = store.details(key)
-        merged[key] = current(listing, details[key])
-        locations[key] = store.location(key)
+        merged[key] = current(listing, details[key], cfg.region.bbox)
+        location = store.location(key)
+        # Only what was measured for the current coordinates counts.
+        locations[key] = location if measured(merged[key], location) else None
     groups = store.groups()
     grouped = {k for g in groups for k in g["keys"]}
     # Listings collected after the last dedup are properties of their own.
@@ -135,7 +137,7 @@ def rank(cfg: Config, store: StateStore) -> tuple[list[Ranked], int]:
                     merged[key],
                     details[key],
                     locations[key],
-                    store.flood(key),
+                    store.flood(key) if measured(merged[key], locations[key]) else {},
                     references,
                     cfg.mode,
                 ),

@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from househunter.collectors import COLLECTORS, CollectResult, Search
 from househunter.config import Config
 from househunter.http import PoliteClient, client_from_config
+from househunter.read import within_region
 from househunter.state import RunSummary, StateStore
 
 
@@ -55,7 +56,7 @@ def run_collection(
                 result = CollectResult(note=f"collector failed: {type(exc).__name__}: {exc}")
             run_id = store.start_run(source)
             for listing in result.listings:
-                store.record(run_id, listing)
+                store.record(run_id, within_region(listing, cfg.region.bbox))
             summary = store.finish_run(run_id, complete=result.complete, note=result.note)
             c = summary.counts
             message = (

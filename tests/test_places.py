@@ -165,7 +165,8 @@ def test_flood_beyond_the_measured_range_is_none(tmp_path):
     target.parent.mkdir(parents=True)
     flood_gpkg(target)
     with StateStore(tmp_path / "s.sqlite") as store:
-        seed(store, listing("1", LAT0 + 1.0, LON0))  # ~110 km away
+        # Inside the region (its southwest corner) and more than 20 km from both layers.
+        seed(store, listing("1", -30.26, -51.30))
         run_flood(cfg, client=no_network(), store=store, report=lambda _: None)
         assert store.flood("guarida:1") == {"observed_2024": None, "simulation_5_3m": None}
 
@@ -220,3 +221,22 @@ def test_a_bad_download_is_deleted_and_a_bad_file_says_how_to_refresh(tmp_path):
         neighborhoods_file(cfg).write_bytes(b"also not a zip")
         with pytest.raises(LayerError, match="delete"):
             run_locate(cfg, client=no_network(), store=store, report=lambda _: None)
+
+
+# -- coordinates outside the region (a site's default point) ----------------------
+
+
+def test_a_default_point_outside_the_region_is_unknown_not_far(tmp_path):
+    cfg = config(tmp_path)
+    for target, build in ((flood_file(cfg), flood_gpkg),):
+        target.parent.mkdir(parents=True, exist_ok=True)
+        build(target)
+    shutil.copy(_zip(tmp_path, _projected_neighborhoods()), neighborhoods_file(cfg))
+    with StateStore(tmp_path / "s.sqlite") as store:
+        # Stored by an older version: the point a site uses for "no location".
+        seed(store, listing("1", -13.901082, -50.713422))
+        located = run_locate(cfg, client=no_network(), store=store, report=lambda _: None)
+        flooded = run_flood(cfg, client=no_network(), store=store, report=lambda _: None)
+        assert located.without_coordinates == 1 and located.outside == 0
+        assert store.location("guarida:1")["lat"] is None
+        assert flooded.without_coordinates == 1 and store.flood("guarida:1") == {}

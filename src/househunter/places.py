@@ -160,7 +160,7 @@ def run_locate(
     try:
         listings = store.active()
         for listing in listings:
-            here = current(listing, store.details(listing.key))
+            here = current(listing, store.details(listing.key), cfg.region.bbox)
             neighborhood = None
             if here.lat is None or here.lon is None:
                 without += 1
@@ -225,7 +225,7 @@ def run_flood(
     try:
         listings = store.active()
         for listing in listings:
-            here = current(listing, store.details(listing.key))
+            here = current(listing, store.details(listing.key), cfg.region.bbox)
             if here.lat is None or here.lon is None:
                 without += 1
                 store.save_flood(listing.key, {})  # no row: unknown, to confirm

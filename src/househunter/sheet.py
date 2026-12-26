@@ -25,7 +25,7 @@ from urllib.parse import quote
 
 from househunter.config import Config
 from househunter.models import Listing
-from househunter.read import current
+from househunter.read import current, measured
 from househunter.state import StateStore
 from househunter.table import TableError, column_index, merge
 from househunter.xlsx import content_lost_on_rewrite, read_xlsx, sheet_names, write_xlsx
@@ -155,11 +155,14 @@ def build_rows(cfg: Config, store: StateStore) -> list[dict[str, Any]]:
         if listing is None:
             continue
         details = store.details(key)
-        here = current(listing, details)
+        here = current(listing, details, cfg.region.bbox)
         features = (details or {}).get("features") or {}
         result = entry["result"]
         location = store.location(key) or {}
-        flood = store.flood(key)
+        # Neighborhood and flood only when measured for the current coordinates.
+        if not measured(here, location):
+            location = {}
+        flood = store.flood(key) if location else {}
         price = here.rent if cfg.mode == "rent" else here.sale_price
         flood_text = (
             "; ".join(
@@ -209,8 +212,8 @@ def build_rows(cfg: Config, store: StateStore) -> list[dict[str, Any]]:
             "other_links": " ".join(o.url for o in others if o is not None) or "",
             "listing_status": ACTIVE[lang],
             # The coordinates used for the neighborhood and flood (for the map).
-            "lat": location.get("lat"),
-            "lon": location.get("lon"),
+            "lat": here.lat,
+            "lon": here.lon,
         }
         rows.append(
             {cid: _value(v, lang, 6 if cid in ("lat", "lon") else 2) for cid, v in values.items()}
