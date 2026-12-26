@@ -58,6 +58,10 @@ def candidate(
     mode: str,
 ) -> Candidate:
     features = (details or {}).get("features") or {}
+    if details is None:
+        text = "not read"
+    else:
+        text = "read" if (details.get("description") or "").strip() else "empty"
     neighborhood = location.get("neighborhood") if location else None
     return Candidate(
         key=listing.key,
@@ -82,6 +86,7 @@ def candidate(
         floor=features.get("floor"),
         renovated=features.get("renovated"),
         price_per_m2_reference=references.get(neighborhood) if neighborhood else None,
+        text=text,
     )
 
 

@@ -7,7 +7,13 @@ from pathlib import Path
 
 from househunter.config import load_config
 from househunter.models import Listing
-from househunter.rank import MIN_REFERENCE_SAMPLES, price_references, rank, run_score
+from househunter.rank import (
+    MIN_REFERENCE_SAMPLES,
+    candidate,
+    price_references,
+    rank,
+    run_score,
+)
 from househunter.state import StateStore
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -249,3 +255,15 @@ def test_two_listings_at_a_default_point_are_not_one_building(tmp_path):
         run_dedup(cfg(), store=store, report=lambda _: None)
         buildings = {g["building"] for g in store.groups()}
     assert len(buildings) == 2
+
+
+def test_candidate_knows_whether_the_text_was_read():
+    x = listing("guarida", "1")
+
+    def built(details):
+        return candidate(x, details, None, {}, {}, "rent").text
+
+    assert built(None) == "not read"  # page never read
+    assert built({"description": "  ", "features": {}}) == "empty"  # page without text
+    assert built({"description": None, "features": {"elevator": True}}) == "empty"
+    assert built({"description": "Apartamento com 2 dormitórios.", "features": {}}) == "read"

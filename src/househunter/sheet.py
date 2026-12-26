@@ -96,6 +96,10 @@ _PT_LABELS = {
     "flood distance": "distância da enchente",
     "price per m2": "preço por m²",
     "elevator or floor": "elevador ou andar",
+    "price (parking not informed)": "preço (vaga não informada)",
+    "listing text (not read)": "texto do anúncio (não lido)",
+    "listing text (empty)": "texto do anúncio (vazio)",
+    "condition": "estado",
 }
 
 

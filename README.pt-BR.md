@@ -83,7 +83,10 @@ resultados mudam, e a página do anúncio pode trazer os contatos do corretor.
 
 Um imóvel só é reprovado num filtro quando um valor informado viola a regra
 (aluguel acima do orçamento, poucos quartos, perto demais de uma camada de
-enchente); um valor desconhecido nunca reprova e vai para "a confirmar". Os
+enchente); um valor desconhecido nunca reprova e vai para "a confirmar". Quando
+o texto do anúncio não foi lido, ou a página não tinha texto, o que só o texto
+diz (dormitórios por extenso, elevador, andar, reforma) vira uma nota só,
+"texto do anúncio (não lido)" ou "texto do anúncio (vazio)". Os
 pontos da nota vêm só de valores informados, com os pesos da configuração. A
 referência de preço é a mediana do preço por m² dos anúncios coletados no mesmo
 bairro oficial (pelo menos 5). Cada imóvel aparece uma vez, pelo anúncio com o

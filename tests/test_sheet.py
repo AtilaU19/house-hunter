@@ -466,3 +466,17 @@ def test_the_sheet_never_shows_a_point_outside_the_region(tmp_path):
     assert by_id(table, "Latitude")["guarida:1"] == "N/I"
     assert by_id(table, "Bairro (oficial)")["guarida:1"] == "N/I"
     assert by_id(table, "Distância da enchente (m)")["guarida:1"] == "N/I"
+
+
+def test_every_score_label_has_a_portuguese_name():
+    import re
+
+    from househunter import scoring
+    from househunter.sheet import _label
+
+    source = Path(scoring.__file__).read_text(encoding="utf-8")
+    labels = set(re.findall(r'n\.(?:confirm|fail)\("([^"{]+)"\)', source))
+    labels |= {f"listing text ({t})" for t in ("not read", "empty")}
+    assert "elevator or floor" in labels and "condition" in labels
+    untranslated = sorted(x for x in labels if _label(x, "pt-BR") == x)
+    assert untranslated == []

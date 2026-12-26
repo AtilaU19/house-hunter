@@ -80,7 +80,10 @@ cached: results change, and listing pages can carry the agent's contacts.
 
 A property fails a filter only when a stated value breaks it (rent above the
 budget, too few bedrooms, closer to a flood layer than the minimum); an unknown
-value never fails it and is listed as "to confirm". Score points come only from
+value never fails it and is listed as "to confirm". When the listing text was
+not read, or the page had none, what only the text can tell (bedrooms in
+words, elevator, floor, renovation) is one note, "listing text (not read)" or
+"listing text (empty)". Score points come only from
 stated values, weighted as the configuration says. The price reference is the
 median price per m² of the collected listings in the same official
 neighborhood (at least 5). Each property is shown once, through its listing

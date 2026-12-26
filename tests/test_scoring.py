@@ -65,6 +65,7 @@ def make(mode: str = "rent", **overrides) -> Candidate:
         floor=None,
         renovated=None,
         price_per_m2_reference=30.0,
+        text="read",
     )
     values.update(overrides)
     return Candidate(**values)
@@ -95,6 +96,7 @@ def unknown(mode: str = "rent") -> Candidate:
         floor=None,
         renovated=None,
         price_per_m2_reference=None,
+        text="not read",
     )
 
 
@@ -162,6 +164,28 @@ def test_bedroom_text_that_does_not_confirm_is_to_confirm_only():
     differs = evaluate(make(bedrooms=3, bedrooms_stated=2), rent_cfg())
     assert differs.passes
     assert "bedrooms (text does not confirm)" in differs.to_confirm
+
+
+@pytest.mark.parametrize("text", ["not read", "empty"])
+def test_missing_text_is_one_note(text):
+    cfg = rent_cfg()
+    unread = evaluate(make(bedrooms_stated=None, elevator=None, text=text), cfg)
+    assert unread.passes
+    assert unread.to_confirm == (f"listing text ({text})",)
+    assert unread.components["elevator_or_low_floor"] == 0.0  # unknown earns nothing
+    read = evaluate(make(bedrooms_stated=None, elevator=None), cfg)
+    assert "listing text (not read)" not in read.to_confirm
+    assert "elevator or floor" in read.to_confirm
+    assert "bedrooms (text does not confirm)" in read.to_confirm
+    # A stated fact still counts, and a failure still fails, without the text.
+    assert evaluate(make(text=text), cfg).components["elevator_or_low_floor"] == 5.0
+    assert "too few bedrooms" in evaluate(make(bedrooms=1, text=text), cfg).failures
+    # Renovation comes only from the text.
+    bcfg = buy_cfg()
+    unrenovated = evaluate(buy(renovated=None, text=text), bcfg)
+    assert unrenovated.components["condition"] == 0.0
+    assert "condition" not in unrenovated.to_confirm
+    assert f"listing text ({text})" in unrenovated.to_confirm
 
 
 def test_bathrooms_fail_and_unknown():
@@ -613,6 +637,7 @@ def _buy_candidate_for_review(**kw):
         floor=3,
         renovated=None,
         price_per_m2_reference=7000.0,
+        text="read",
     )
     base.update(kw)
     return Candidate(**base)

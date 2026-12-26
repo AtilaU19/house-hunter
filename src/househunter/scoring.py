@@ -42,6 +42,10 @@ class Candidate:
     floor: int | None
     renovated: bool | None
     price_per_m2_reference: float | None  # R$/m² of comparable listings (same neighborhood)
+    # The listing text: "read", "empty" (the page had none) or "not read".
+    # Without it, what only the text can tell (bedrooms in words, elevator,
+    # floor, renovation) is one note, not one note each.
+    text: str
 
 
 @dataclass(frozen=True)
@@ -178,7 +182,9 @@ def _filter_rooms(cfg: Config, c: Candidate, n: _Notes) -> None:
     text_differs = c.bedrooms is not None and (
         c.bedrooms_stated is None or c.bedrooms_stated != c.bedrooms
     )
-    if c.bedroom_doubts or text_differs:
+    if c.text != "read":
+        n.confirm(f"listing text ({c.text})")
+    elif c.bedroom_doubts or text_differs:
         n.confirm("bedrooms (text does not confirm)")
     if c.bathrooms is None:
         n.confirm("bathrooms")
@@ -341,7 +347,8 @@ def _fraction(
             return 1.0
         if c.elevator is False and c.floor is not None:
             return 0.0
-        n.confirm("elevator or floor")
+        if c.text == "read":  # otherwise the "listing text" note says it
+            n.confirm("elevator or floor")
         return 0.0
     if key == "condo_fee":
         if c.condo_fee is None:
@@ -353,7 +360,8 @@ def _fraction(
     if key == "condition":
         if c.renovated is True:
             return 1.0
-        n.confirm("condition")  # renovation is never denied by the text, only unstated
+        if c.text == "read":  # renovation is never denied by the text, only unstated
+            n.confirm("condition")
         return 0.0
     return 0.0
 
