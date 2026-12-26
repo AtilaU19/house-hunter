@@ -106,6 +106,31 @@ sótão or reversible room leaves the count to be confirmed.
 Chaves na Mão, QuintoAndar and Lopes are not supported: their terms of use
 forbid automated collection.
 
+## Assisted import
+
+Some sites refuse scripts (HTTP 403, a verification page) or forbid automated
+collection in their terms; House Hunter does not work around that, and it
+does not log in as you. Their listings can still join the search: browse the
+site yourself, open each listing you like and save it ("Save page as",
+HTML), then
+
+```bash
+house-hunter import ~/Downloads/listings/      # files or folders of .html pages
+```
+
+The import makes no request. It reads what each page states for search
+engines: the schema.org data (price, area, bedrooms, bathrooms, address, map
+point) and the page's address and description. What a page does not state
+(often the condominium fee and property tax) stays to confirm, and a price
+counts only when the page's address says whether it is rent or sale. Each
+site becomes a source named after its address (`zapimoveis`, `imovelweb`...),
+and the next steps (dedup, locate, score, sheet) treat its listings like any
+other. A site that has a collector is refused: collect it instead. Two
+saved files of the same listing import once, and a value the page states
+differently for two listings (a "similar listings" block) stays to confirm. The list
+of surveyed sites and which ones need this is in
+[docs/sources.md](docs/sources.md).
+
 ## Configuration
 
 - `config/example.yaml`: a fully commented, fictitious search. Copy it to

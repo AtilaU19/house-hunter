@@ -12,8 +12,9 @@ confira de novo antes de criar um coletor.
 O House Hunter nunca contorna um bloqueio. Um site que recusa scripts (HTTP 403
 ou 429, página de verificação, regra do `robots.txt` ou termos que proíbem
 coleta automatizada) não é coletado. Os anúncios dele ainda podem entrar na
-busca pela importação assistida: você navega no site e salva as páginas que
-quiser; o House Hunter só lê esses arquivos.
+busca pela importação assistida (`house-hunter import`, veja o README): você
+navega no site e salva as páginas que quiser; o House Hunter só lê esses
+arquivos.
 
 | Site | Plataforma | robots.txt | Termos de uso | Situação |
 |---|---|---|---|---|
@@ -21,7 +22,7 @@ quiser; o House Hunter só lê esses arquivos.
 | Auxiliadora Predial | própria (Next.js) | busca permitida | nada proíbe | coletado |
 | Leindecker | própria | busca permitida | nada proíbe | coletado |
 | Máffer Imóveis | Jetimob | busca de aluguel (`/alugar/...`) permitida; `/search/` proibido | sem página de termos | coletado (coletor da plataforma) |
-| Imobiliária Linck | Vista (Loft) | `/busca/` proibido; anúncios publicados num sitemap | só política de privacidade | planejado: anúncios pelo sitemap |
+| Imobiliária Linck | Vista (Loft) | `/busca/` proibido; anúncios publicados num sitemap | só política de privacidade | planejado (veja abaixo); importação assistida enquanto isso |
 | Bridge Imóveis | Vista (Loft) | parâmetros `tipo=` e `bairro=` proibidos; caminhos de busca permitidos | só políticas de privacidade e cookies | planejado |
 | Foxter | própria (Next.js) | busca permitida, `/api` proibido, `Crawl-delay: 10` | os termos tratam de quem anuncia, não de quem visita | planejado, para compra (não faz aluguel) |
 | Crédito Real | | recusou o acesso num projeto anterior | | só importação assistida |
@@ -53,3 +54,9 @@ source_settings:
 |---|---|---|
 | Jetimob | imagens de `jetimgs.com`; caminhos de busca `/alugar/<estado>/<cidade>` | `src/househunter/collectors/jetimob.py` |
 | Vista (Loft) | imagens de `cdn.vistahost.com.br` | planejado |
+
+Por que a Vista espera: nos sites vistos, a busca é proibida pelo robots.txt,
+então os anúncios viriam do sitemap, cujos endereços não dizem se o anúncio é
+de aluguel ou venda; seria preciso ler a página de cada anúncio para saber. A
+página do anúncio não tem ponto no mapa próprio e dá o IPTU sem dizer se é
+mensal ou anual.

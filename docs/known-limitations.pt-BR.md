@@ -259,6 +259,31 @@ ponto do resultado de busca é usado para o bairro e a distância da enchente.
 **L53. O campo de mobília da plataforma não é lido**, porque o significado dos
 códigos dele não está documentado; o texto do anúncio continua dizendo.
 
+## Importação assistida (`src/househunter/importer.py`)
+
+**L54. Um anúncio importado nunca sai do ar sozinho.** Páginas salvas não
+dizem nada dos anúncios que não foram salvos, então uma importação nunca é
+completa. Importe a página de novo para atualizar; um anúncio retirado fica na
+planilha até você marcá-lo lá.
+
+**L55. Só o que a página salva declara para os buscadores é lido** (dados
+schema.org e metatags), não o layout. Um site cujas páginas trazem pouco disso
+rende pouco: muitas vezes sem condomínio nem IPTU (a confirmar), e sem bairro
+além do que o ponto no mapa dá. Uma página salva sem o próprio endereço (link
+canônico, og:url ou a nota "saved from" do navegador) é ignorada.
+
+**L56. Uma página que também descreve outros anúncios perde o que eles
+divergem.** Algumas páginas de anúncio trazem "imóveis semelhantes" nos dados
+schema.org. Um valor dito de formas diferentes por dois deles (quartos,
+preço...) não tem como ser separado e fica a confirmar, assim como um valor
+que só um dos imóveis listados declara; os dados da própria imobiliária
+(vendedor, publicador) nunca são lidos como do anúncio. Uma página assim pode
+perder a maior parte dos valores: a descrição dela nas metatags continua sendo
+lida. No sentido contrário, um anúncio relacionado que não declare nada em
+conflito (sem preço, sem quartos próprios) não se distingue de um segundo
+bloco do mesmo anúncio, e pode emprestar o título ou o texto. Área em outra
+unidade que não metro quadrado fica a confirmar, sem conversão.
+
 ## Gate de revisão (`.claude/skills/commit-review/`)
 
 **L9. O gate não tem testes automatizados.** Foi conferido à mão em

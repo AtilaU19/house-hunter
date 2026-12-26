@@ -16,6 +16,7 @@ from househunter.collect import run_collection
 from househunter.config import Config, ConfigError, load_config
 from househunter.dedup_step import run_dedup
 from househunter.http import FetchError
+from househunter.importer import run_import
 from househunter.layers import LayerError
 from househunter.mapcode import run_map
 from househunter.places import run_flood, run_locate
@@ -103,6 +104,12 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="SITE",
         help="collect only from this site (repeat for more); default: every configured site",
     )
+    imported = sub.add_parser(
+        "import", help="import listing pages you saved from a site that refuses scripts"
+    )
+    imported.add_argument(
+        "paths", nargs="+", type=Path, metavar="PATH", help="saved .html pages or folders of them"
+    )
     for name, (text, stage) in PLANNED_STEPS.items():
         sub.add_parser(name, help=f"{text} [planned, stage {stage}]")
     return parser
@@ -134,6 +141,8 @@ def main(argv: list[str] | None = None) -> int:
         return _collect(cfg, args.source)
     if args.command == "read":
         return _read(cfg, args.source)
+    if args.command == "import":
+        return _import(cfg, args.paths)
     if args.command in ("locate", "flood"):
         step = run_locate if args.command == "locate" else run_flood
         try:
@@ -210,6 +219,19 @@ def _read(cfg: Config, sources: list[str] | None) -> int:
         print(f"Cannot use the state database: {exc}", file=sys.stderr)
         return 1
     return 0 if any(o.stopped != "no reader for this site yet" for o in outcomes) else 1
+
+
+def _import(cfg: Config, paths: list[Path]) -> int:
+    missing = [str(p) for p in paths if not p.exists()]
+    if missing:
+        print(f"not found: {', '.join(missing)}", file=sys.stderr)
+        return 1
+    try:
+        outcome = run_import(cfg, paths)
+    except (StateError, sqlite3.Error) as exc:
+        print(f"Cannot use the state database: {exc}", file=sys.stderr)
+        return 1
+    return 0 if outcome.imported else 1
 
 
 def _status(cfg: Config, limit: int) -> int:

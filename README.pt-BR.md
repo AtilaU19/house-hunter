@@ -109,6 +109,32 @@ desconhecido nos demais casos. Os dormitórios só contam quando o texto diz
 confirmar. Chaves na Mão, QuintoAndar e Lopes não são suportados: os termos de uso deles
 proíbem coleta automatizada.
 
+## Importação assistida
+
+Alguns sites recusam scripts (HTTP 403, página de verificação) ou proíbem a
+coleta automatizada nos termos de uso; o House Hunter não contorna isso, nem
+entra com o seu login. Os anúncios deles ainda podem entrar na busca: navegue
+no site você mesmo, abra cada anúncio que interessar e salve ("Salvar página
+como", HTML), depois
+
+```bash
+house-hunter import ~/Downloads/anuncios/      # arquivos ou pastas de páginas .html
+```
+
+A importação não faz nenhuma requisição. Ela lê o que cada página declara para
+os buscadores: os dados schema.org (preço, área, quartos, banheiros, endereço,
+ponto no mapa) e o endereço e a descrição da página. O que a página não
+declara (muitas vezes condomínio e IPTU) fica a confirmar, e um preço só conta
+quando o endereço da página diz se é aluguel ou venda. Cada site vira uma
+fonte com o nome do endereço dele (`zapimoveis`, `imovelweb`...), e as etapas
+seguintes (repetidos, localização, nota, planilha) tratam os anúncios dele
+como os demais. Um site que tem coletor é recusado: colete-o. Dois arquivos
+salvos do mesmo anúncio entram uma vez só, e um valor que a página declara
+diferente para dois anúncios (um bloco de "imóveis semelhantes") fica a
+confirmar. A lista dos
+sites levantados, e de quais precisam disto, está em
+[docs/sources.pt-BR.md](docs/sources.pt-BR.md).
+
 ## Configuração
 
 - `config/example.yaml`: uma busca fictícia, toda comentada. Copie para

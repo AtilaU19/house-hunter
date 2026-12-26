@@ -245,6 +245,32 @@ result's point is used for the neighborhood and the flood distance.
 **L53. The platform's furnished field is not read**, since what its codes mean
 is not documented; the listing text still says it.
 
+## Assisted import (`src/househunter/importer.py`)
+
+**L54. An imported listing is never marked gone.** Saved pages say nothing
+about the listings that were not saved, so an import run is never complete.
+Import a page again to update it; a listing taken down stays in the sheet
+until you mark it there.
+
+**L55. Only what a saved page states for search engines is read** (schema.org
+data and meta tags), not its layout. A site whose pages carry little of it
+gives little: often no condominium fee or property tax (to confirm), and no
+neighborhood but the one the map point gives. A page saved without its
+address (canonical link, og:url or the browser's "saved from" note) is
+skipped.
+
+**L56. A page that also describes other listings loses what they disagree
+on.** Some listing pages carry "similar listings" in their schema.org data.
+A value stated differently by two of them (bedrooms, price...) cannot be
+told apart and stays to confirm, and so does a value only one of several
+listed homes states; the agency's own data (seller, publisher) is never read
+as the listing's. Such a page may lose most of its values: its own
+description in the page's meta tags is still read. The other way round, a
+related listing that states nothing in conflict (no price, no rooms of its
+own) cannot be told from a second block about the same listing, and may
+lend it its title or text. Area in a unit other than square meters is left
+to confirm, not converted.
+
 ## Review gate (`.claude/skills/commit-review/`)
 
 **L9. The gate has no automated tests.** It was checked by hand against scratch
