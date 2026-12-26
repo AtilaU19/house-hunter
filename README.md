@@ -8,15 +8,15 @@ Find real estate listings for rent or purchase, remove duplicates across sites,
 check location, flood risk and access to the places that matter to you, score
 each property, and keep everything in a Google Sheet with an interactive map.
 
-> **Status: early development.** So far there are the configuration format and
-> its validation, the local state database, the polite HTTP client, the first two
-> collectors (rent searches) and the reading of each listing page. The other
-> pipeline steps are being built one at a time (see [Roadmap](#roadmap)).
+> **Status: first version, not yet released.** Every step of the
+> [roadmap](#roadmap) exists and is tested, but the whole pipeline has not yet
+> been run end to end against the real sites. Purchase searches are not
+> collected yet. Known limitations are listed in
+> [docs/known-limitations.md](docs/known-limitations.md).
 
 ## Design principles
 
-Every step is being built to these rules. The status note above says which
-steps exist today.
+Every step follows these rules; each commit is reviewed against them.
 
 - **No invented data.** Whatever a listing does not state is recorded as
   `N/I` (not informed) or `To confirm`, never guessed.

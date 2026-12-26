@@ -9,16 +9,15 @@ entre sites, confere localização, risco de enchente e acesso aos locais que
 importam para você, dá uma nota a cada imóvel e mantém tudo numa planilha do
 Google com mapa interativo.
 
-> **Situação: início do desenvolvimento.** Por enquanto existem o formato da
-> configuração e a validação dele, o banco local de estado, o cliente HTTP
-> educado, os dois primeiros coletores (buscas de aluguel) e a leitura da página
-> de cada anúncio. As demais etapas estão sendo construídas uma a uma (veja o
-> [Roteiro](#roteiro)).
+> **Situação: primeira versão, ainda não lançada.** Todas as etapas do
+> [roteiro](#roteiro) existem e têm testes, mas o fluxo inteiro ainda não foi
+> rodado de ponta a ponta contra os sites reais. Buscas de compra ainda não são
+> coletadas. As limitações conhecidas estão em
+> [docs/known-limitations.pt-BR.md](docs/known-limitations.pt-BR.md).
 
 ## Princípios de desenho
 
-Cada etapa está sendo construída com estas regras. O aviso de situação acima
-diz quais etapas já existem.
+Todas as etapas seguem estas regras; cada commit é revisado contra elas.
 
 - **Nenhum dado inventado.** O que o anúncio não informa fica `N/I` ou
   `A confirmar`, nunca é suposto.
