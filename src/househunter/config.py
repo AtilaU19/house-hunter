@@ -38,6 +38,7 @@ SCORE_CRITERIA = {
     ),
 }
 MIN_DELAY_SECONDS = 2.0
+LANGUAGES = ("en", "pt-BR")
 MAX_CACHE_HOURS = 24.0 * 366
 REGION_ID = re.compile(r"^[a-z0-9_]+$")
 
@@ -119,6 +120,10 @@ class Output:
     google_sheet_id: str | None = None
     credentials_env: str = "GOOGLE_APPLICATION_CREDENTIALS"
     xlsx_path: str = "data/output.xlsx"
+    # Tab written in the Google Sheet and in the .xlsx file. House Hunter
+    # writes only to a tab it created (it has the ID column), never to others.
+    tab: str = "House Hunter"
+    language: str = "en"  # column names and values: "en" or "pt-BR"
 
 
 @dataclass(frozen=True)
@@ -571,6 +576,11 @@ def load_config(path: str | Path, regions_dir: str | Path | None = None) -> Conf
             f"scoring.weights must add up to 100, they add up to {sum(weights.values()):g}"
         )
 
+    if weights.get("access") and not any(p.max_straight_km is not None for p in places):
+        problems.append("scoring.weights has access: at least one place needs max_straight_km")
+    if "condo_fee" in weights and filters is not None and filters.max_condo_fee is None:
+        problems.append("filters.max_condo_fee is required when scoring.weights has condo_fee")
+
     dedup = _section(data, "dedup", problems)
     max_per_building = _count(dedup, "max_per_building", "dedup.max_per_building", 2, problems)
     if max_per_building < 1:
@@ -626,7 +636,13 @@ def load_config(path: str | Path, regions_dir: str | Path | None = None) -> Conf
         credentials_env=_text(o.get("credentials_env"), "output.credentials_env", problems)
         or "GOOGLE_APPLICATION_CREDENTIALS",
         xlsx_path=_text(o.get("xlsx_path"), "output.xlsx_path", problems) or "data/output.xlsx",
+        tab=_text(o.get("tab"), "output.tab", problems) or "House Hunter",
+        language=_text(o.get("language"), "output.language", problems) or "en",
     )
+    if output.language not in LANGUAGES:
+        problems.append(f"output.language must be one of {', '.join(LANGUAGES)}")
+    if len(output.tab) > 31 or re.search(r"[\[\]:*?/\\]", output.tab):
+        problems.append("output.tab must have at most 31 characters and none of [ ] : * ? / \\")
 
     if problems:
         raise ConfigError(problems)

@@ -143,6 +143,26 @@ is about 220 MB. To refresh a layer, delete its file in `data_dir/layers`.
 **L35. No elevation.** The roadmap's elevation item was not done; the flood
 layers already encode the terrain for the two scenarios used.
 
+## Score (`src/househunter/scoring.py`, `rank.py`)
+
+**L36. Transit is not evaluated.** Access to a place is the straight-line
+distance; beyond `max_straight_km` it is "to confirm", never a failure. The
+city's bus schedules are behind the open data portal's `/api/`, which its
+robots.txt disallows.
+*Fix:* read the published schedule files (allowed downloads) and compute direct
+lines within `max_walk_to_stop_m`.
+
+**L37. The price reference comes from the listings themselves**, not from real
+transactions: the median asking price per m² in the same official neighborhood,
+with at least 5 listings (including the one being scored). The city's property
+transfer tax (ITBI) records, which the old purchase project used, are not read
+yet.
+
+**L38. Score curves are fixed in code.** Weights are configurable; the shapes
+are not: budget points fall from 75 % to 100 % of the budget, price per m² from
+80 % to 120 % of the reference (100 % for purchases), access from the limit to
+3× the limit.
+
 ## Review gate (`.claude/skills/commit-review/`)
 
 **L9. The gate has no automated tests.** It was checked by hand against scratch

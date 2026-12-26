@@ -21,9 +21,19 @@ from typing import Any
 
 from househunter.models import PRICE_FIELDS, Listing
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 _TABLES = frozenset(
-    {"meta", "runs", "listings", "observations", "details", "groups", "locations", "flood"}
+    {
+        "meta",
+        "runs",
+        "listings",
+        "observations",
+        "details",
+        "groups",
+        "locations",
+        "flood",
+        "results",
+    }
 )
 
 # What each listing page said (stage 3). One row per listing, replaced on each
@@ -70,6 +80,17 @@ CREATE TABLE flood (
     PRIMARY KEY (key, layer)
 );
 """
+# The ranked result of each property (stage 6), replaced as a whole by each
+# score run. Added in schema 5.
+_RESULTS = """
+CREATE TABLE results (
+    group_id TEXT PRIMARY KEY,
+    key TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    data TEXT NOT NULL,
+    computed_at TEXT NOT NULL
+);
+"""
 # Upgrades from each older schema, applied in order, each in one transaction.
 _UPGRADES = {
     1: (
@@ -86,6 +107,11 @@ _UPGRADES = {
         "BEGIN;\n"
         + _PLACES
         + "UPDATE meta SET value = '4' WHERE key = 'schema_version';\nCOMMIT;\n"
+    ),
+    4: (
+        "BEGIN;\n"
+        + _RESULTS
+        + "UPDATE meta SET value = '5' WHERE key = 'schema_version';\nCOMMIT;\n"
     ),
 }
 
@@ -161,6 +187,7 @@ CREATE TABLE observations (
 {details}
 {groups}
 {places}
+{results}
 INSERT INTO meta (key, value) VALUES ('schema_version', '{version}');
 COMMIT;
 """
@@ -243,7 +270,11 @@ class StateStore:
             try:
                 self._db.executescript(
                     _SCHEMA.format(
-                        version=SCHEMA_VERSION, details=_DETAILS, groups=_GROUPS, places=_PLACES
+                        version=SCHEMA_VERSION,
+                        details=_DETAILS,
+                        groups=_GROUPS,
+                        places=_PLACES,
+                        results=_RESULTS,
                     )
                 )
             except sqlite3.Error:
@@ -588,6 +619,31 @@ class StateStore:
     def flood(self, key: str) -> dict[str, float | None]:
         rows = self._db.execute("SELECT layer, distance_m FROM flood WHERE key = ?", (key,))
         return {r[0]: r[1] for r in rows}
+
+    # -- results (stage 6) ------------------------------------------------------
+
+    def replace_results(self, results: list[dict[str, Any]]) -> None:
+        """Replace every result. Each has "group_id", "key", "position" and any
+        other JSON fields, stored as they are."""
+        now = self._stamp()
+        with self._tx() as db:
+            db.execute("DELETE FROM results")
+            db.executemany(
+                "INSERT INTO results (group_id, key, position, data, computed_at) "
+                "VALUES (?, ?, ?, ?, ?)",
+                [(r["group_id"], r["key"], int(r["position"]), _json(r), now) for r in results],
+            )
+
+    def results(self) -> list[dict[str, Any]]:
+        """Every stored result, in ranking order, with "computed_at"."""
+        out = []
+        for row in self._db.execute("SELECT data, computed_at FROM results ORDER BY position"):
+            entry = _load(row[0], "result")
+            if not isinstance(entry, dict):
+                raise StateError("the state database has an unreadable result")
+            entry["computed_at"] = row[1]
+            out.append(entry)
+        return out
 
     def price_history(self, key: str) -> list[tuple[str, dict[str, float | None]]]:
         """Observed prices over time, one entry per change (first sighting included)."""

@@ -56,6 +56,7 @@ property (on several sites, or twice on one) and which share a building.
 `house-hunter locate` places each listing in its official neighborhood from its
 coordinates, and `house-hunter flood` measures its distance to each flood layer
 (both download their public layers once into `data_dir/layers`).
+`house-hunter score` applies the filters, scores each property and ranks them.
 `house-hunter status` shows how many listings are
 active or gone and the latest collection runs.
 
@@ -73,6 +74,14 @@ the site says it has; anything less (or more) is recorded as partial, with the
 reason. A fee or rent printed as 0 is kept as not informed, since sites print 0
 both for "none" and for "not filled in". Search and listing pages are never
 cached: results change, and listing pages can carry the agent's contacts.
+
+A property fails a filter only when a stated value breaks it (rent above the
+budget, too few bedrooms, closer to a flood layer than the minimum); an unknown
+value never fails it and is listed as "to confirm". Score points come only from
+stated values, weighted as the configuration says. The price reference is the
+median price per m² of the collected listings in the same official
+neighborhood (at least 5). Each property is shown once, through its listing
+with the best result, and at most `dedup.max_per_building` per building.
 
 Two listings are joined as one property only on positive evidence: the same
 building (same address, or coordinates a few meters apart) with the same area
@@ -131,7 +140,7 @@ variable named in `output.credentials_env`.
 | 3 | Reading each listing into structured fields ✅ |
 | 4 | Duplicate detection ✅ |
 | 5 | Official neighborhood and distance to flood layers ✅ |
-| 6 | Access to places, price reference and score |
+| 6 | Filters, access to places, price reference and score ✅ |
 | 7 | Google Sheets output that preserves your columns, plus `.xlsx` |
 | 8 | Interactive map inside the sheet (Apps Script + Leaflet) |
 | 9 | More collectors |

@@ -153,6 +153,25 @@ em `data_dir/layers`.
 **L35. Sem altitude.** O item de altitude do roteiro não foi feito; as camadas
 de enchente já embutem o terreno nos dois cenários usados.
 
+## Nota (`src/househunter/scoring.py`, `rank.py`)
+
+**L36. O transporte público não é avaliado.** O acesso a um local é a distância
+em linha reta; além de `max_straight_km` fica "a confirmar", nunca reprova. Os
+horários de ônibus da prefeitura estão na `/api/` do portal de dados abertos,
+que o robots.txt dele proíbe.
+*Correção:* ler os arquivos de horários publicados (downloads permitidos) e
+calcular linhas diretas dentro de `max_walk_to_stop_m`.
+
+**L37. A referência de preço vem dos próprios anúncios**, não de negócios
+reais: a mediana do preço pedido por m² no mesmo bairro oficial, com pelo menos
+5 anúncios (incluindo o que está sendo avaliado). Os registros de ITBI da
+prefeitura, usados no projeto antigo de compra, ainda não são lidos.
+
+**L38. As curvas da nota estão no código.** Os pesos são configuráveis; as
+formas não: os pontos de orçamento caem de 75 % a 100 % do orçamento, os de
+preço por m² de 80 % a 120 % da referência (100 % na compra), os de acesso do
+limite a 3× o limite.
+
 ## Gate de revisão (`.claude/skills/commit-review/`)
 
 **L9. O gate não tem testes automatizados.** Foi conferido à mão em

@@ -59,7 +59,8 @@ são o mesmo imóvel (em vários sites, ou duas vezes no mesmo) e quais ficam no
 mesmo prédio. `house-hunter locate` põe cada anúncio no seu bairro oficial a
 partir das coordenadas, e `house-hunter flood` mede a distância dele a cada
 camada de enchente (os dois baixam uma vez as camadas públicas para
-`data_dir/layers`). `house-hunter status` mostra quantos imóveis
+`data_dir/layers`). `house-hunter score` aplica os filtros, dá a nota de cada
+imóvel e monta o ranking. `house-hunter status` mostra quantos imóveis
 estão ativos ou saíram do ar e as últimas rodadas de coleta.
 
 ## Coletores
@@ -77,6 +78,14 @@ parcial, com o motivo. Uma taxa ou aluguel impresso como 0 fica como não
 informado, porque os sites imprimem 0 tanto para "não tem" quanto para "não
 preenchido". As páginas de busca e de anúncio nunca vão para o cache: os
 resultados mudam, e a página do anúncio pode trazer os contatos do corretor.
+
+Um imóvel só é reprovado num filtro quando um valor informado viola a regra
+(aluguel acima do orçamento, poucos quartos, perto demais de uma camada de
+enchente); um valor desconhecido nunca reprova e vai para "a confirmar". Os
+pontos da nota vêm só de valores informados, com os pesos da configuração. A
+referência de preço é a mediana do preço por m² dos anúncios coletados no mesmo
+bairro oficial (pelo menos 5). Cada imóvel aparece uma vez, pelo anúncio com o
+melhor resultado, e no máximo `dedup.max_per_building` por prédio.
 
 Dois anúncios só viram o mesmo imóvel com evidência positiva: mesmo prédio
 (mesmo endereço, ou coordenadas a poucos metros) com a mesma área e aluguel
@@ -137,7 +146,7 @@ ambiente indicada em `output.credentials_env`.
 | 3 | Leitura de cada anúncio em campos estruturados ✅ |
 | 4 | Remoção de repetidos ✅ |
 | 5 | Bairro oficial e distância às camadas de enchente ✅ |
-| 6 | Acesso aos locais, referência de preço e score |
+| 6 | Filtros, acesso aos locais, referência de preço e score ✅ |
 | 7 | Planilha do Google que preserva as suas colunas, e `.xlsx` |
 | 8 | Mapa interativo dentro da planilha (Apps Script + Leaflet) |
 | 9 | Mais coletores |

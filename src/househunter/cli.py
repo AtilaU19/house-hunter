@@ -18,6 +18,7 @@ from househunter.dedup_step import run_dedup
 from househunter.http import FetchError
 from househunter.layers import LayerError
 from househunter.places import run_flood, run_locate
+from househunter.rank import run_score
 from househunter.read import run_read
 from househunter.state import StateError, StateStore
 
@@ -25,8 +26,6 @@ DEFAULT_CONFIG = Path("config/local.yaml")
 
 # step name -> (help text, plan stage that implements it)
 PLANNED_STEPS = {
-    "places": ("compute access to the configured places", 6),
-    "score": ("apply filters and compute the score", 6),
     "sheet": ("update the Google Sheet (or write the .xlsx file)", 7),
     "map": ("build the Apps Script map code", 8),
     "all": ("run every step in order", 7),
@@ -93,6 +92,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub.add_parser("dedup", help="find which listings are the same property")
     sub.add_parser("locate", help="place each listing in its official neighborhood")
+    sub.add_parser("score", help="apply the filters, score and rank each property")
     sub.add_parser("flood", help="measure each listing's distance to the flood layers")
     collect = sub.add_parser("collect", help="collect listings from each configured site")
     collect.add_argument(
@@ -139,6 +139,13 @@ def main(argv: list[str] | None = None) -> int:
         except (ValueError, LayerError, FetchError, OSError) as exc:
             print(exc, file=sys.stderr)
             return 1
+        except (StateError, sqlite3.Error) as exc:
+            print(f"Cannot use the state database: {exc}", file=sys.stderr)
+            return 1
+        return 0
+    if args.command == "score":
+        try:
+            run_score(cfg)
         except (StateError, sqlite3.Error) as exc:
             print(f"Cannot use the state database: {exc}", file=sys.stderr)
             return 1

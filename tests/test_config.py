@@ -168,8 +168,8 @@ def test_cli_reports_invalid_config(tmp_path, capsys):
 
 
 def test_cli_planned_step_is_explicit(capsys):
-    assert main(["--config", str(EXAMPLE), "places"]) == 2
-    assert "planned for stage 6" in capsys.readouterr().err
+    assert main(["--config", str(EXAMPLE), "sheet"]) == 2
+    assert "planned for stage 7" in capsys.readouterr().err
 
 
 # --- regressions found by the first review -------------------------------
@@ -354,3 +354,27 @@ def test_region_source_settings(tmp_path):
     )
     assert "source_settings.nowhere is not in 'sources'" in text
     assert "source_settings.guarida" in text
+
+
+def test_condo_fee_weight_needs_a_condo_limit(tmp_path):
+    d = example()
+    d["search"]["mode"] = "buy"
+    d["filters"].pop("max_monthly_total", None)
+    d["filters"]["max_price"] = 400000
+    d["filters"]["max_condo_fee"] = None
+    d["scoring"]["weights"] = {
+        "discount": 40,
+        "neighborhood": 20,
+        "condo_fee": 15,
+        "parking": 10,
+        "condition": 8,
+        "elevator_or_low_floor": 7,
+    }
+    assert "max_condo_fee is required" in problems(d, tmp_path)
+
+
+def test_access_weight_needs_a_measurable_place(tmp_path):
+    d = example()
+    for p in d["places"]:
+        p.pop("max_straight_km", None)
+    assert "at least one place needs max_straight_km" in problems(d, tmp_path)

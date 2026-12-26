@@ -77,7 +77,7 @@ def test_schema_2_database_is_upgraded(tmp_path):
     with StateStore(path) as store:
         seed(store, listing("guarida", "1"))
     db = sqlite3.connect(path)
-    for table in ("groups", "locations", "flood"):  # added after schema 2
+    for table in ("groups", "locations", "flood", "results"):  # added after schema 2
         db.execute(f"DROP TABLE {table}")
     db.execute("UPDATE meta SET value = '2' WHERE key = 'schema_version'")
     db.commit()

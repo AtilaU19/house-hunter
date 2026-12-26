@@ -86,3 +86,5 @@ output:
   google_sheet_id: null       # set it only in config/local.yaml
   credentials_env: GOOGLE_APPLICATION_CREDENTIALS  # env var holding the key file path
   xlsx_path: data/output.xlsx
+  tab: Imóveis (House Hunter)  # House Hunter writes only to a tab it created
+  language: pt-BR             # column names and values: en | pt-BR
