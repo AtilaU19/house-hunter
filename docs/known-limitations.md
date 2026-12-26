@@ -218,7 +218,9 @@ neighborhood tier is unknown.
 **L48. Leindecker cards are read from rendered page elements**, which change
 more easily than data: a layout change shows up as partial runs with the
 reason (no card and no total on the first page). The site's coordinates are
-not published, see L47.
+not published, see L47. Its pages also overlap (the order shifts while a run
+reads them: a listing can show on two pages and another on none), so a run
+can read fewer listings than the total and stay partial.
 
 ## Review gate (`.claude/skills/commit-review/`)
 

@@ -557,3 +557,47 @@ def test_a_server_error_on_the_listing_page_is_not_a_removal(status):
 
     with pytest.raises(ld.CollectorError):
         ld.LeindeckerCollector().read(FakeSite(pages).client(), listing)
+
+
+def test_overlapping_pages_do_not_stop_the_reading():
+    # Page 2 only repeats page 1 (the site's order shifts), page 3 has new ones.
+    site = paged_site(
+        {1: [row("9701"), row("9702")], 2: [row("9702"), row("9701")], 3: [row("9703")]},
+        last=3,
+    )
+    result = ld.LeindeckerCollector().collect(site.client(), rent_search())
+    assert [item.source_id for item in result.listings] == ["9701", "9702", "9703"]
+    assert len(site.page_calls()) == 3
+
+
+def test_without_a_last_page_link_only_the_first_page_is_read():
+    site = paged_site({1: [row("9801")], 2: [row("9802")]})  # no pagination links
+    result = ld.LeindeckerCollector().collect(site.client(), rent_search())
+    assert len(site.page_calls()) == 1 and not result.complete
+
+
+def test_an_empty_page_before_the_last_is_noted():
+    site = paged_site({1: [row("9901")], 3: [row("9903")]}, last=3)
+    result = ld.LeindeckerCollector().collect(site.client(), rent_search())
+    assert "page 2 of 3 was empty" in result.note and not result.complete
+
+
+def test_a_stray_page_link_does_not_drive_the_reading():
+    html = search_html([title_row(2), row("9911"), row("9912")])
+    html = html.replace("</body>", '<a href="/blog/pagina/90/">blog</a></body>')
+    _, last, _, _ = ld.parse_search_page(html)
+    assert last is None
+
+
+def test_the_total_bounds_the_last_page():
+    def pages(url):
+        if url.endswith("/robots.txt"):
+            return response(url, 404, "")
+        return response(
+            url, 200, search_html([title_row(2), row("9921"), row("9922")], pages=(59,))
+        )
+
+    site = FakeSite(pages)
+    result = ld.LeindeckerCollector().collect(site.client(), rent_search())
+    # 2 listings fit one page (+1 for overlap): at most 2 pages, not 59.
+    assert len(site.page_calls()) <= 2 and result.complete

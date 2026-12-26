@@ -231,7 +231,10 @@ desconhecida.
 **L48. Os cartões da Leindecker são lidos de elementos renderizados da
 página**, que mudam com mais facilidade que dados: uma mudança de layout
 aparece como rodadas parciais com o motivo (nenhum cartão e nenhum total na
-primeira página). O site não publica coordenadas, veja a L47.
+primeira página). O site não publica coordenadas, veja a L47. As páginas dele
+também se sobrepõem (a ordem muda enquanto a rodada lê: um anúncio pode
+aparecer em duas páginas e outro em nenhuma), então uma rodada pode ler menos
+anúncios que o total e ficar parcial.
 
 ## Gate de revisão (`.claude/skills/commit-review/`)
 

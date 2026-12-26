@@ -51,7 +51,8 @@ _ROW = re.compile(r"(?:^|\n)([0-9a-f]+):")
 _JSON_LD = re.compile(
     r'<script[^>]*type="application/ld\+json"[^>]*>(.*?)</script>', re.DOTALL | re.IGNORECASE
 )
-_PAGE_LINK = re.compile(r"pagina/(\d+)/")
+# A link to another page of this search (not any "pagina/N/" in the page).
+_PAGE_LINK = re.compile(r"/busca/finalidade/[^\s\"'<>]*?/pagina/(\d+)/")
 _NOT_FOUND = re.compile(r"n[ãa]o encontrad[oa]", re.IGNORECASE)
 _BREAK_TAGS = re.compile(r"<\s*br\s*/?\s*>|</\s*(?:p|div|li|h\d)\s*>", re.IGNORECASE)
 _ANY_TAG = re.compile(r"<[^>]+>")
@@ -297,15 +298,24 @@ class LeindeckerCollector:
                 if page == 1:
                     last = page_last
                     result.reported_total = total
+                    if last is not None and total is not None and listings:
+                        # Never more pages than the total can fill (plus one
+                        # for the overlap), whatever a stray link says.
+                        last = min(last, -(-total // len(listings)) + 1)
                     if not listings and total is None:
                         problems.append(
                             "no listing and no total on the first page: the layout may have changed"
                         )
-                before = len(result.listings)
                 for listing in listings:
                     result.add(listing)
-                if len(result.listings) == before:
-                    break  # an empty page, or one that repeats what was read
+                # The site's pages overlap (a listing can show on two pages in a
+                # row), so a page of repeats does not mean the end: only an
+                # empty page or the last page does. A page whose cards all
+                # failed to read is not empty (its problems are noted).
+                if not listings and not page_problems:
+                    if last is not None and page < last:
+                        problems.append(f"page {page} of {last} was empty")
+                    break
                 if last is None or page >= last:
                     break
                 if page >= MAX_PAGES:
