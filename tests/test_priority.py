@@ -16,6 +16,7 @@ from househunter.config import load_config
 from househunter.http import PoliteClient, RawResponse
 from househunter.models import Listing
 from househunter.priority import reading_order
+from househunter.rank import evaluation, known
 from househunter.read import run_read
 from househunter.state import StateStore
 
@@ -157,6 +158,55 @@ def test_unknown_values_never_exclude(tmp_path):
         # No location, no flood distance, no price, no page: steps not run yet.
         worth, excluded = reading_order(cfg(), store, ["guarida:1"])
     assert worth == ["guarida:1"] and excluded == []
+
+
+def test_without_coordinates_the_stated_neighborhood_orders_but_never_excludes(tmp_path):
+    def flat(source_id, neighborhood, **kw):
+        return ad(source_id, neighborhood=neighborhood, lat=None, lon=None, **kw)
+
+    c = cfg(excluded_neighborhoods=("Bairro Excluído",))
+    with StateStore(tmp_path / "s.sqlite") as store:
+        seed(
+            store,
+            flat("1", "bairro excluido", rent=1000),
+            flat("2", "Centro Histórico", rent=1400),
+            flat("3", "cidade baixa", rent=1600),
+            flat("4", None, rent=1000),
+        )
+        keys = [f"guarida:{i}" for i in range(1, 5)]
+        worth, excluded = reading_order(c, store, keys)
+        # The score itself never takes the site's word for the neighborhood.
+        results = [evaluation(c, store, known(c, store), key) for key in keys]
+    assert excluded == []
+    assert worth[0] == "guarida:3"  # the site says it is in the first tier
+    assert worth[-1] == "guarida:1"  # likely excluded: after the unknown one
+    assert all(r.passes and r.tier is None for r in results)
+    assert all("neighborhood" in r.to_confirm for r in results)
+
+
+def test_the_expected_discount_orders_listings_without_coordinates(tmp_path):
+    c = load_config(ROOT / "config" / "example-buy.yaml")
+    c = replace(c, price_reference=replace(c.price_reference, source="listings"))
+
+    def home(source_id, price, area=70, **kw):
+        return ad(
+            source_id,
+            rent=None,
+            sale_price=price,
+            area_m2=area,
+            neighborhood="Auxiliadora",
+            **kw,
+        )
+
+    with StateStore(tmp_path / "s.sqlite") as store:
+        around = [home(str(i), 390000 + i) for i in range(10, 17)]
+        dear = home("1", 380000, lat=None, lon=None)
+        cheap = home("2", 400000, area=110, lat=None, lon=None)  # per m²
+        seed(store, *around, dear, cheap)
+        for listing in around:
+            locate(store, listing.key, "Auxiliadora")
+        worth, excluded = reading_order(c, store, [dear.key, cheap.key])
+    assert worth == [cheap.key, dear.key] and excluded == []
 
 
 def test_never_read_listings_come_before_stale_ones(tmp_path):

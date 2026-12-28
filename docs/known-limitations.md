@@ -123,7 +123,11 @@ reversible room, the count stays to be confirmed by a person (photos, visit).
 ahead; the rest wait for the next run. `http.max_requests_per_site` still
 applies, so the lower of the two counts. A listing whose search results already
 break a filter is not read; one that only its old page ruled out is read again,
-last. A listing is read again only after `read.refresh_days`.
+last. While the official neighborhood was not calculated, the one the site states
+decides the order (with its expected discount), never the result: a listing
+without coordinates passes with the neighborhood, flood distance and discount to
+confirm until a page with a map point is read, so the first runs of a wide
+search show many of them. A listing is read again only after `read.refresh_days`.
 
 **L26. Only e-mails and phone numbers are masked in listing texts.** An agent's
 name written in the description stays, since names cannot be told apart from

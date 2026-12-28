@@ -5,6 +5,8 @@ ones most likely to rank high. Each listing is evaluated with what is already
 known (search results, the stored page, and the location and flood distance
 when they were measured for the current coordinates). Listings whose stated
 values break a filter are not requested at all; unknown values never exclude.
+While its official neighborhood was not calculated, a listing is ordered by the
+one its site states, which never excludes it: only the official one does.
 A value known only from a page read long ago does not exclude either: reading
 the page again is how a change in it is noticed.
 Pure with respect to the network: it only reads the state.
@@ -62,8 +64,8 @@ def reading_order(cfg: Config, store: StateStore, keys: list[str]) -> tuple[list
     """(keys worth reading, best first; keys whose stated values break a filter).
 
     Order: listings never read before listings read before (stale), those whose
-    old page breaks a filter last, then score descending, then price ascending
-    with unknown prices last, then key.
+    old page or stated neighborhood breaks a filter last, then score descending,
+    then price ascending with unknown prices last, then key.
     """
     data = known(cfg, store)
     worth: list[tuple[tuple, str]] = []
@@ -76,6 +78,7 @@ def reading_order(cfg: Config, store: StateStore, keys: list[str]) -> tuple[list
         if not result.passes and _fails_without_page(cfg, store, key, data.references):
             excluded.append(key)
             continue
+        result = evaluation(cfg, store, data, key, trust_site=True)
         price = _price(cfg, data.listings[key], result)
         order = (
             read_before,  # False (never read) sorts first

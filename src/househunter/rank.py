@@ -198,9 +198,17 @@ def known(cfg: Config, store: StateStore) -> Known:
     )
 
 
-def evaluation(cfg: Config, store: StateStore, data: Known, key: str) -> ScoreResult:
-    """One active listing evaluated with what is known about it."""
+def evaluation(
+    cfg: Config, store: StateStore, data: Known, key: str, *, trust_site: bool = False
+) -> ScoreResult:
+    """One active listing evaluated with what is known about it. ``trust_site``
+    takes the neighborhood the site states while the official one was not
+    calculated: a guess, only for choosing which pages to read first."""
     merged, location = data.listings[key], data.locations[key]
+    if trust_site and location is None and merged.neighborhood:
+        stated = name_key(merged.neighborhood)
+        official = next((n for n in data.references if name_key(n) == stated), None)
+        location = {"neighborhood": official or merged.neighborhood}
     flood = store.flood(key) if measured(merged, location) else {}
     return evaluate(
         candidate(

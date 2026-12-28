@@ -133,8 +133,11 @@ reversível, a contagem fica para uma pessoa confirmar (fotos, visita).
 melhores notas na frente; o resto espera a próxima rodada.
 `http.max_requests_per_site` continua valendo: conta o menor dos dois. Um
 anúncio cujo resultado de busca já viola um filtro não é lido; um que só a
-página antiga reprovou é lido de novo, por último. Um anúncio só é lido de novo depois de
-`read.refresh_days`.
+página antiga reprovou é lido de novo, por último. Enquanto o
+bairro oficial não foi calculado, o que o site informa decide a ordem (com o
+desconto esperado nele), nunca o resultado: um anúncio sem coordenadas passa com
+bairro, enchente e desconto a confirmar até ser lida uma página com ponto no
+mapa, então as primeiras rodadas de uma busca ampla mostram muitos. Um anúncio só é lido de novo depois de `read.refresh_days`.
 
 **L26. Nos textos dos anúncios, só e-mails e telefones são mascarados.** O nome
 de um corretor escrito na descrição fica, porque nomes não se distinguem de
