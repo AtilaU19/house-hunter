@@ -63,7 +63,8 @@ each command:
 ```
 
 Each step of `all` is also a command, and `house-hunter check-config` validates
-the file.
+the file. After changing the criteria, `house-hunter all --skip-sites` applies them to
+the listings already stored, without asking the sites anything.
 
 `house-hunter collect` reads the search results of every site in `sources`
 (`--source guarida` for one site) and records them in the local state.

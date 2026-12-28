@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -21,7 +21,7 @@ from typing import Any
 
 from househunter.models import PRICE_FIELDS, Listing
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 _TABLES = frozenset(
     {
         "meta",
@@ -117,6 +117,12 @@ CREATE TABLE transit (
     PRIMARY KEY (key, place)
 );
 """
+# What each place and flood distance was computed from (the layer file, its table and
+# the point), so that only what changed is computed again. Added in schema 8.
+_BASIS = """
+ALTER TABLE locations ADD COLUMN basis TEXT NOT NULL DEFAULT '';
+ALTER TABLE flood ADD COLUMN basis TEXT NOT NULL DEFAULT '';
+"""
 # Upgrades from each older schema, applied in order, each in one transaction.
 _UPGRADES = {
     1: (
@@ -148,6 +154,9 @@ _UPGRADES = {
         "BEGIN;\n"
         + _TRANSIT
         + "UPDATE meta SET value = '7' WHERE key = 'schema_version';\nCOMMIT;\n"
+    ),
+    7: (
+        "BEGIN;\n" + _BASIS + "UPDATE meta SET value = '8' WHERE key = 'schema_version';\nCOMMIT;\n"
     ),
 }
 
@@ -226,6 +235,7 @@ CREATE TABLE observations (
 {results}
 {price_references}
 {transit}
+{basis}
 INSERT INTO meta (key, value) VALUES ('schema_version', '{version}');
 COMMIT;
 """
@@ -315,6 +325,7 @@ class StateStore:
                         results=_RESULTS,
                         price_references=_PRICE_REFERENCES,
                         transit=_TRANSIT,
+                        basis=_BASIS,
                     )
                 )
             except sqlite3.Error:
@@ -661,28 +672,46 @@ class StateStore:
     # -- places (stage 5) --------------------------------------------------------
 
     def save_location(
-        self, key: str, lat: float | None, lon: float | None, neighborhood: str | None
+        self,
+        key: str,
+        lat: float | None,
+        lon: float | None,
+        neighborhood: str | None,
+        *,
+        basis: str = "",
     ) -> None:
+        """Where a listing is, and what that was computed from. Another point clears
+        the flood distances of the old one."""
+        old = self.location(key)
         with self._tx() as db:
+            if old and (old["lat"], old["lon"]) != (lat, lon):
+                db.execute("DELETE FROM flood WHERE key = ?", (key,))
             db.execute(
-                "INSERT OR REPLACE INTO locations (key, lat, lon, neighborhood, located_at) "
-                "VALUES (?, ?, ?, ?, ?)",
-                (key, lat, lon, neighborhood, self._stamp()),
+                "INSERT OR REPLACE INTO locations "
+                "(key, lat, lon, neighborhood, located_at, basis) VALUES (?, ?, ?, ?, ?, ?)",
+                (key, lat, lon, neighborhood, self._stamp(), basis),
             )
 
     def location(self, key: str) -> dict[str, Any] | None:
         row = self._db.execute("SELECT * FROM locations WHERE key = ?", (key,)).fetchone()
         return dict(row) if row else None
 
-    def save_flood(self, key: str, distances: dict[str, float | None]) -> None:
-        """Distances in meters to each flood layer (None: farther than measured).
-        An empty mapping clears them (unknown). Replaces the previous ones."""
-        now = self._stamp()
+    def save_flood(
+        self,
+        key: str,
+        distances: Mapping[str, float | None],
+        bases: Mapping[str, str] | None = None,
+    ) -> None:
+        """Distances in meters to each flood layer (None: farther than measured), and
+        what each was computed from. An empty mapping clears them (unknown). Replaces
+        the previous ones."""
+        now, bases = self._stamp(), bases or {}
         with self._tx() as db:
             db.execute("DELETE FROM flood WHERE key = ?", (key,))
             db.executemany(
-                "INSERT INTO flood (key, layer, distance_m, computed_at) VALUES (?, ?, ?, ?)",
-                [(key, layer, d, now) for layer, d in distances.items()],
+                "INSERT INTO flood (key, layer, distance_m, computed_at, basis) "
+                "VALUES (?, ?, ?, ?, ?)",
+                [(key, layer, d, now, bases.get(layer, "")) for layer, d in distances.items()],
             )
 
     def flood_layers(self) -> set[str]:
@@ -692,6 +721,11 @@ class StateStore:
     def flood(self, key: str) -> dict[str, float | None]:
         rows = self._db.execute("SELECT layer, distance_m FROM flood WHERE key = ?", (key,))
         return {r[0]: r[1] for r in rows}
+
+    def flood_from(self, key: str, bases: Mapping[str, str]) -> dict[str, float | None]:
+        """The stored distances computed from exactly these ``bases``, {layer: basis}."""
+        rows = self._db.execute("SELECT layer, distance_m, basis FROM flood WHERE key = ?", (key,))
+        return {r[0]: r[1] for r in rows if r[2] and r[2] == bases.get(r[0])}
 
     def replace_transit(self, rows: dict[str, dict[str, dict[str, Any]]]) -> None:
         """Replace every direct line: {listing key: {place name: data}}."""

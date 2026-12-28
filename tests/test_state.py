@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from househunter.models import Listing
-from househunter.state import ChangeKind, StateError, StateStore
+from househunter.state import SCHEMA_VERSION, ChangeKind, StateError, StateStore
 
 
 class Clock:
@@ -247,6 +247,8 @@ def test_schema_5_database_is_upgraded_and_keeps_its_data(tmp_path):
     db = sqlite3.connect(path)
     db.execute("DROP TABLE price_references")
     db.execute("DROP TABLE transit")
+    db.execute("ALTER TABLE locations DROP COLUMN basis")
+    db.execute("ALTER TABLE flood DROP COLUMN basis")
     db.execute("UPDATE meta SET value = '5' WHERE key = 'schema_version'")
     db.commit()
     db.close()
@@ -267,7 +269,7 @@ def test_schema_5_database_is_upgraded_and_keeps_its_data(tmp_path):
     db = sqlite3.connect(path)
     (version,) = db.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
     db.close()
-    assert version == "7"
+    assert version == str(SCHEMA_VERSION)
 
 
 def test_price_references_are_replaced_as_a_whole(tmp_path):
@@ -286,3 +288,45 @@ def test_price_references_are_replaced_as_a_whole(tmp_path):
     assert list(refs) == ["bomfim"]
     assert refs["bomfim"]["price_per_m2"] == 8200.0
     assert refs["bomfim"]["computed_at"]
+
+
+@pytest.fixture
+def seen(store):
+    """The store with one listing, example:1."""
+    store.record(store.start_run("example"), ad())
+    return store
+
+
+def test_another_point_clears_the_flood_distances_of_the_old_one(seen):
+    seen.save_location("example:1", -30.03, -51.22, "Centro")
+    seen.save_flood("example:1", {"observed": 400.0})
+    seen.save_location("example:1", -30.03, -51.22, "Centro", basis="another file")
+    assert seen.flood("example:1") == {"observed": 400.0}
+    seen.save_location("example:1", -30.03, -51.23, "Centro")
+    assert seen.flood("example:1") == {}
+
+
+def test_only_distances_with_the_same_basis_are_reused(seen):
+    seen.save_flood("example:1", {"observed": 400.0})  # as saved before schema 8
+    assert seen.flood_from("example:1", {"observed": ""}) == {}
+    seen.save_flood("example:1", {"observed": 400.0, "simulated": None}, {"observed": "a"})
+    assert seen.flood_from("example:1", {"observed": "a", "simulated": "a"}) == {"observed": 400.0}
+    assert seen.flood_from("example:1", {"observed": "b"}) == {}
+
+
+def test_schema_7_database_is_upgraded_and_keeps_its_places(tmp_path):
+    path = tmp_path / "s.sqlite"
+    with StateStore(path, now=Clock()) as store:
+        run(store, ad("1", rent=1500))
+        store.save_location("example:1", -30.03, -51.22, "Centro")
+        store.save_flood("example:1", {"observed": 400.0})
+    db = sqlite3.connect(path)
+    db.execute("ALTER TABLE locations DROP COLUMN basis")
+    db.execute("ALTER TABLE flood DROP COLUMN basis")
+    db.execute("UPDATE meta SET value = '7' WHERE key = 'schema_version'")
+    db.commit()
+    db.close()
+    with StateStore(path, now=Clock()) as store:
+        assert store.location("example:1")["neighborhood"] == "Centro"
+        assert store.location("example:1")["basis"] == ""
+        assert store.flood("example:1") == {"observed": 400.0}

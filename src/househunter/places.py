@@ -12,6 +12,7 @@ where they are.
 
 from __future__ import annotations
 
+import hashlib
 import re
 import unicodedata
 from collections.abc import Callable, Mapping
@@ -150,6 +151,14 @@ class LocateOutcome:
         return text
 
 
+def _basis(path: Path | None, *parts: object) -> str:
+    """What an answer was computed from, in a short text: the layer file (another
+    copy has another size or date), how it is read and the point."""
+    file = path.stat() if path else None
+    seen = (file.st_size, file.st_mtime_ns) if file else None
+    return hashlib.sha256(repr((seen, *parts)).encode()).hexdigest()[:24]
+
+
 def run_locate(
     cfg: Config,
     *,
@@ -173,7 +182,8 @@ def run_locate(
         # Not every city publishes its neighborhoods. The coordinates are still
         # recorded: the flood distances count only next to them.
         report(f"region {cfg.region.id} has no neighborhood layer: neighborhoods stay to confirm")
-        index, shown = LayerIndex([]), {}
+        path, index, shown = None, LayerIndex([]), {}
+    spec = sorted((str(k), str(v)) for k, v in cfg.region.neighborhoods.items())
     official = {name_key(name) for name in shown}
     configured = [n for tier in cfg.tiers for n in tier.neighborhoods]
     configured += list(cfg.excluded_neighborhoods)
@@ -186,17 +196,18 @@ def run_locate(
         listings = store.active()
         for listing in listings:
             here = current(listing, store.details(listing.key), cfg.region.bbox)
-            neighborhood = None
-            if here.lat is None or here.lon is None:
-                without += 1
+            placed = here.lat is not None and here.lon is not None
+            basis = _basis(path, spec, here.lat, here.lon)
+            known = store.location(listing.key)
+            if known and known["basis"] == basis:
+                neighborhood = known["neighborhood"]
             else:
-                inside = index.containing(here.lat, here.lon)
-                if inside:
-                    neighborhood = shown[str(inside[0].attributes["name"])]
-                    located += 1
-                else:
-                    outside += 1
-            store.save_location(listing.key, here.lat, here.lon, neighborhood)
+                inside = index.containing(here.lat, here.lon) if placed else []
+                neighborhood = shown[str(inside[0].attributes["name"])] if inside else None
+                store.save_location(listing.key, here.lat, here.lon, neighborhood, basis=basis)
+            without += not placed
+            located += neighborhood is not None
+            outside += placed and neighborhood is None
         outcome = LocateOutcome(len(listings), located, without, outside, unknown)
         report(outcome.message())
         return outcome
@@ -210,11 +221,13 @@ class FloodOutcome:
     listings: int
     measured: int
     without_coordinates: int
+    known: int = 0  # of the measured ones, how many already were
 
     def message(self) -> str:
         return (
             f"flood distances measured for {self.measured} of {self.listings} active "
-            f"listings; {self.without_coordinates} without coordinates"
+            f"listings ({self.known} already were); "
+            f"{self.without_coordinates} without coordinates"
         )
 
 
@@ -240,16 +253,20 @@ def run_flood(
             raise LayerError(f"{p} has no layer {', '.join(sorted(missing))}")
 
     path = ensure(flood_file(cfg), str(dataset["download_url"]), client, report, check)
-    indexes = {}
-    for layer, table in tables.items():
-        index = LayerIndex(read_layer(path, table))
-        if not len(index):
-            # An empty layer would make every listing "far from the flood".
-            raise LayerError(f"flood layer {table} in {path} has no polygons")
-        indexes[layer] = index
+    indexes: dict[str, LayerIndex] = {}
+
+    def index_of(layer: str) -> LayerIndex:
+        if layer not in indexes:
+            index = LayerIndex(read_layer(path, tables[layer]))
+            if not len(index):
+                # An empty layer would make every listing "far from the flood".
+                raise LayerError(f"flood layer {tables[layer]} in {path} has no polygons")
+            indexes[layer] = index
+        return indexes[layer]
+
     own_store = store is None
     store = store or StateStore(cfg.data_dir / "state.sqlite")
-    measured = without = 0
+    measured = without = known = 0
     try:
         listings = store.active()
         for listing in listings:
@@ -258,15 +275,22 @@ def run_flood(
                 without += 1
                 store.save_flood(listing.key, {})  # no row: unknown, to confirm
                 continue
-            store.save_flood(
-                listing.key,
-                {
-                    layer: index.nearest_distance_m(here.lat, here.lon, MAX_FLOOD_DISTANCE_M)
-                    for layer, index in indexes.items()
-                },
-            )
             measured += 1
-        outcome = FloodOutcome(len(listings), measured, without)
+            bases = {
+                layer: _basis(path, table, MAX_FLOOD_DISTANCE_M, here.lat, here.lon)
+                for layer, table in tables.items()
+            }
+            stored = store.flood_from(listing.key, bases)
+            missing = [layer for layer in tables if layer not in stored]
+            if not missing:
+                known += 1
+                continue
+            distances = {
+                layer: index_of(layer).nearest_distance_m(here.lat, here.lon, MAX_FLOOD_DISTANCE_M)
+                for layer in missing
+            }
+            store.save_flood(listing.key, {**stored, **distances}, bases)
+        outcome = FloodOutcome(len(listings), measured, without, known)
         report(outcome.message())
         return outcome
     finally:

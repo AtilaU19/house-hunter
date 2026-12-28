@@ -117,12 +117,18 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("score", help="apply the filters, score and rank each property")
     sub.add_parser("sheet", help="write the ranking to the .xlsx file and the Google Sheet")
     sub.add_parser("map", help="write the Apps Script code of the map inside the spreadsheet")
-    sub.add_parser(
+    every = sub.add_parser(
         "all",
         help="run every step in order: collect, locate, flood, prices, transit, read, locate, "
         "flood, transit, dedup, score, sheet (what comes before read lets it skip listings that "
         "cannot pass and spend its requests on the best ones; the second locate, flood and "
         "transit place the listings whose coordinates came from their page)",
+    )
+    every.add_argument(
+        "--skip-sites",
+        action="store_true",
+        help="work on the listings already stored: no collect and no read (after changing the "
+        "search file)",
     )
     sub.add_parser("flood", help="measure each listing's distance to the flood layers")
     sub.add_parser(
@@ -219,26 +225,21 @@ def main(argv: list[str] | None = None) -> int:
         # spend its requests on the best ones. The second pair places the
         # listings whose coordinates came from their page. Dedup needs no
         # earlier run: score handles listings that are not grouped yet.
-        steps = (
-            [run_sheet]
-            if args.command == "sheet"
-            else [
-                run_collection,
-                run_locate,
-                run_flood,
-                run_prices,
-                run_transit,
-                run_read,
-                run_locate,
-                run_flood,
-                run_transit,
-                run_dedup,
-                run_score,
-                run_sheet,
-            ]
-        )
+        if args.command == "sheet":
+            steps = [("sheet", run_sheet)]
+        else:
+            place = [("locate", run_locate), ("flood", run_flood)]
+            prices, transit = ("prices", run_prices), ("transit", run_transit)
+            rank = [("dedup", run_dedup), ("score", run_score), ("sheet", run_sheet)]
+            if args.skip_sites:
+                steps = [*place, prices, transit, *rank]
+            else:
+                sites = [("collect", run_collection), *place, prices, transit, ("read", run_read)]
+                steps = [*sites, *place, transit, *rank]
         try:
-            for step in steps:
+            for number, (name, step) in enumerate(steps, 1):
+                if len(steps) > 1:
+                    print(f"[{number}/{len(steps)}] {name}", flush=True)
                 step(cfg)
         except (ValueError, LayerError, FetchError, SheetError, XlsxError, OSError) as exc:
             print(exc, file=sys.stderr)

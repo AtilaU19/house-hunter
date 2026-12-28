@@ -311,7 +311,7 @@ def test_page_limit_counts_errors_too(tmp_path):
 # -- the all command's step order ----------------------------------------------------
 
 
-def test_all_runs_locate_and_flood_before_and_after_read(monkeypatch, capsys):
+def record_steps(monkeypatch) -> list[str]:
     calls: list[str] = []
 
     def recorder(name):
@@ -330,6 +330,11 @@ def test_all_runs_locate_and_flood_before_and_after_read(monkeypatch, capsys):
     }
     for attr, name in names.items():
         monkeypatch.setattr(cli, attr, recorder(name))
+    return calls
+
+
+def test_all_runs_locate_and_flood_before_and_after_read(monkeypatch, capsys):
+    calls = record_steps(monkeypatch)
     assert cli.main(["-c", str(ROOT / "config" / "example.yaml"), "all"]) == 0
     assert calls == [
         "collect",
@@ -346,3 +351,20 @@ def test_all_runs_locate_and_flood_before_and_after_read(monkeypatch, capsys):
         "sheet",
     ]
     capsys.readouterr()
+
+
+def test_all_without_the_sites_neither_collects_nor_reads(monkeypatch, capsys):
+    calls = record_steps(monkeypatch)
+    config = str(ROOT / "config" / "example.yaml")
+    assert cli.main(["-c", config, "all", "--skip-sites"]) == 0
+    assert calls == ["locate", "flood", "prices", "transit", "dedup", "score", "sheet"]
+
+
+def test_all_says_which_step_it_is_on_and_a_single_step_does_not(monkeypatch, capsys):
+    calls = record_steps(monkeypatch)
+    config = str(ROOT / "config" / "example.yaml")
+    assert cli.main(["-c", config, "all"]) == 0
+    said = [line for line in capsys.readouterr().out.splitlines() if line.startswith("[")]
+    assert said == [f"[{n}/{len(calls)}] {name}" for n, name in enumerate(calls, 1)]
+    assert cli.main(["-c", config, "sheet"]) == 0
+    assert "[" not in capsys.readouterr().out

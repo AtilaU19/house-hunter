@@ -65,7 +65,8 @@ esse arquivo em cada comando:
 ```
 
 Cada etapa do `all` também é um comando, e `house-hunter check-config` valida o
-arquivo.
+arquivo. Depois de mudar os critérios, `house-hunter all --skip-sites` os aplica aos
+anúncios já guardados, sem consultar os sites.
 
 `house-hunter collect` lê os resultados de busca de cada site em `sources`
 (`--source guarida` para um só) e os grava no estado local.

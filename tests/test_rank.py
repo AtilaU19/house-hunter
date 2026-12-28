@@ -221,6 +221,8 @@ def test_schema_4_database_is_upgraded_to_hold_results(tmp_path):
     db.execute("DROP TABLE results")
     db.execute("DROP TABLE price_references")  # added in schema 6
     db.execute("DROP TABLE transit")  # added in schema 7
+    db.execute("ALTER TABLE locations DROP COLUMN basis")  # added in schema 8
+    db.execute("ALTER TABLE flood DROP COLUMN basis")
     db.execute("UPDATE meta SET value = '4' WHERE key = 'schema_version'")
     db.commit()
     db.close()

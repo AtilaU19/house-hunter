@@ -6,6 +6,7 @@ Mercator projection and a GeoPackage with two flood layers.
 
 from __future__ import annotations
 
+import os
 import shutil
 from dataclasses import replace
 from datetime import datetime, timezone
@@ -17,7 +18,7 @@ from test_shapefile import LAT0, LON0, _projected_neighborhoods, _zip
 
 from househunter.config import FloodMap, load_config
 from househunter.http import PoliteClient, RawResponse
-from househunter.layers import LayerError
+from househunter.layers import LayerError, LayerIndex
 from househunter.models import Listing
 from househunter.places import (
     display_name,
@@ -307,3 +308,68 @@ def test_a_filter_on_a_missing_column_is_an_error(tmp_path):
     path = _zip(tmp_path, _projected_neighborhoods())
     with pytest.raises(LayerError, match="CD_MUN"):
         read_neighborhoods(path, {"name_field": "NOME", "where": {"CD_MUN": "1"}})
+
+
+def test_locate_and_flood_measure_only_what_changed(tmp_path, monkeypatch):
+    cfg = replace(config(tmp_path), flood_maps={"observed_2024": FloodMap(350)})
+    names, floods = neighborhoods_file(cfg), flood_file(cfg)
+    names.parent.mkdir(parents=True)
+    shutil.copy(_zip(tmp_path, _projected_neighborhoods()), names)
+    flood_gpkg(floods)
+    searched, measured = [], []
+    containing, nearest = LayerIndex.containing, LayerIndex.nearest_distance_m
+    monkeypatch.setattr(LayerIndex, "containing", lambda *a: searched.append(1) or containing(*a))
+    monkeypatch.setattr(
+        LayerIndex, "nearest_distance_m", lambda *a: measured.append(1) or nearest(*a)
+    )
+
+    def flood(cfg):
+        measured.clear()
+        outcome = run_flood(cfg, client=no_network(), store=store, report=lambda _: None)
+        return len(measured), outcome
+
+    def observed():
+        return store.flood("guarida:1")["observed_2024"]
+
+    def run(cfg):
+        searched.clear()
+        outcome = run_locate(cfg, client=no_network(), store=store, report=lambda _: None)
+        found, distances = len(searched), flood(cfg)[0]
+        assert (outcome.located, outcome.outside) == (1, 1)
+        return found, distances
+
+    inside, moved = (LAT0 + 0.0005, LON0 + 0.0005), (LAT0 + 0.0004, LON0 + 0.0008)
+    with StateStore(tmp_path / "s.sqlite") as store:
+        seed(store, listing("1", *inside), listing("2", LAT0, LON0 + 0.03))
+        assert run(cfg)[1] == 2
+        before = observed()
+        assert run(cfg) == (0, 0)
+        assert "(2 already were)" in flood(cfg)[1].message()
+        # A map chosen later is the only one measured, and the other keeps its answer.
+        both = replace(
+            cfg, flood_maps={"observed_2024": FloodMap(350), "simulation_5_3m": FloodMap(150)}
+        )
+        assert run(both) == (0, 2)
+        assert observed() == before
+        assert set(store.flood("guarida:1")) == {"observed_2024", "simulation_5_3m"}
+        # A listing that moved is placed and measured again, alone; flood by itself
+        # knows it too, there and back.
+        seed(store, listing("1", *moved))
+        assert flood(both)[0] == 2 and observed() != before
+        seed(store, listing("1", *inside))
+        assert flood(both)[0] == 2 and observed() == before
+        seed(store, listing("1", *moved))
+        assert run(both)[1] == 2
+        seed(store, listing("1", *inside))
+        run(both)
+        # The region names another table for the same map: only that map is measured.
+        tables = dict(cfg.region.flood_dataset["layers"])
+        tables["observed_2024"] = tables["simulation_5_3m"]
+        dataset = {**cfg.region.flood_dataset, "layers": tables}
+        other = replace(both, region=replace(cfg.region, flood_dataset=dataset))
+        assert run(other) == (0, 2)
+        assert observed() == store.flood("guarida:1")["simulation_5_3m"] != before
+        # Another copy of a file counts even when its date is an old one.
+        for path in (names, floods):
+            os.utime(path, (1_500_000_000, 1_500_000_000))
+        assert run(other)[1] == 4 and len(searched) > 0
