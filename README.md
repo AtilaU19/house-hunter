@@ -111,8 +111,9 @@ active or gone and the latest collection runs.
   to `config/backups/` before each change.
 - **Homes**: the homes that pass, in a list and on a map, with the reason for each
   score, what is still to confirm, the flood maps drawn over the city and the link of
-  each listing. The rejected ones can be shown too, each with its reason. The
-  spreadsheet can be downloaded there.
+  each listing. The rejected ones can be shown too, each with its reason. **Download
+  files** gives the spreadsheet (`.xlsx`) and [the map to install inside
+  it](#the-map-inside-the-spreadsheet), with instructions.
 
 **Search the sites** runs every step and can take from minutes to more than an
 hour, since each site is asked for one page at a time, with a pause. **Redo the

@@ -8,6 +8,7 @@ from typing import Any
 
 from househunter.config import Config, Region
 from househunter.layers import LayerError
+from househunter.mapcode import menu_name
 from househunter.places import (
     display_name,
     flood_file,
@@ -155,6 +156,8 @@ def results_view(cfg: Config, language: str, *, failing: bool = False) -> dict[s
         "bbox": list(cfg.region.bbox),
         "attribution": list(cfg.region.attribution),
         "has_sheet": Path(cfg.output.xlsx_path).is_file(),
+        "tab": cfg.output.tab,
+        "map_menu": menu_name(cfg),
         "google_sheet_id": cfg.output.google_sheet_id,
     }
     if not path.exists():

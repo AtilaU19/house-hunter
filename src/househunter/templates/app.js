@@ -1108,6 +1108,7 @@ function drawList(fit) {
   view.shown = list;
   const off = list.filter((p) => !located(p)).length;
   const nodes = [el('div', { class: 'small muted', style: 'padding:8px 14px' },
+    button(t('files'), files, 'files'),
     el('p', null, f.failing ? t('count_failing', { shown: number(list.length), failing: number(results.total - results.passing) })
       : t('count', { shown: number(list.length), passing: number(results.passing) })),
     off ? el('p', null, t('unlocated', { n: number(off) })) : null)];
@@ -1138,17 +1139,34 @@ function footer() {
     results.runs.map((r) => el('p', { class: 'muted' }, t('run_line', {
       site: r.site, when: new Date(r.started_at).toLocaleString(lang(), { dateStyle: 'short', timeStyle: 'short' }),
       seen: number(r.seen), new: number(r.new), gone: number(r.gone) }) + (r.complete ? '' : ' (' + t('run_partial') + (r.note ? ': ' + r.note : '') + ')'))),
-    el('div', { class: 'row', style: 'margin-top:8px' },
-      results.has_sheet ? button(t('download'), guard(download)) : null,
-      results.google_sheet_id ? link('https://docs.google.com/spreadsheets/d/' + encodeURIComponent(results.google_sheet_id), t('open_google')) : null),
     results.attribution.length ? el('p', { class: 'muted', style: 'margin-top:8px' }, results.attribution.join(' ')) : null);
 }
 
-async function download() {
-  const blob = await (await api('searches/' + current + '/sheet')).blob();
+async function download(kind, ending) {
+  const name = search().name.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '') || current;
+  const blob = await (await api('searches/' + current + '/' + kind)).blob();
   const url = URL.createObjectURL(blob);
-  el('a', { href: url, download: current + '.xlsx' }).click();
+  el('a', { href: url, download: name + ending }).click();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+// The files of the result: the spreadsheet and the map to install inside it.
+function files() {
+  const id = results.google_sheet_id;
+  dialog(true,
+    el('h2', null, t('files')),
+    results.outdated ? el('div', { class: 'box warn' }, t('files_outdated')) : null,
+    el('div', { class: 'file' },
+      el('div', null, el('h3', null, t('file_sheet')), el('p', { class: 'muted' }, t(results.has_sheet ? 'file_sheet_hint' : 'err_no_sheet'))),
+      button(t('download'), guard(() => download('sheet', '.xlsx')), 'primary', { disabled: !results.has_sheet })),
+    el('div', { class: 'file' },
+      el('div', null, el('h3', null, t('file_map')), el('p', { class: 'muted' }, t('file_map_hint'))),
+      button(t('download'), guard(() => download('map', '-' + t('file_map_ending') + '.zip')), 'primary')),
+    el('details', null, el('summary', null, t('map_steps')),
+      el('ol', { class: 'steps-list' }, [1, 2, 3, 4, 5].map((n) => el('li', null, t('map_step_' + n, { tab: results.tab, menu: results.map_menu }))))),
+    el('div', { class: 'row' },
+      id ? link('https://docs.google.com/spreadsheets/d/' + encodeURIComponent(id), t('open_google')) : null,
+      button(t('close'), closeDialog)));
 }
 
 // --- map ------------------------------------------------------------------------------------------

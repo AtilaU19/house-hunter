@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import io
 import json
 import re
 import shutil
 import subprocess
 import sys
 import time
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -18,6 +20,7 @@ from househunter import cli
 from househunter.app import App, Job
 from househunter.appdata import results_view
 from househunter.config import load_config
+from househunter.mapcode import menu_name, render
 from househunter.models import Listing
 from househunter.rank import run_score
 from househunter.sheet import run_sheet
@@ -247,6 +250,20 @@ def test_results_state_what_is_unknown_and_split_what_fails(app, folder):
     assert status == 200 and sheet[:2] == b"PK"
 
 
+def test_the_map_is_downloaded_with_its_code_and_how_to_install_it(app, folder):
+    cfg = load_config(folder / "local.yaml")
+    status, packed = call(app, "GET", "/api/searches/local/map")
+    assert status == 200
+    with zipfile.ZipFile(io.BytesIO(packed)) as files:
+        assert sorted(files.namelist()) == ["Code.gs", "Page.html", "README.txt"]
+        code, page = render(cfg)
+        assert files.read("Code.gs").decode() == code
+        assert files.read("Page.html").decode() == page
+        guide = files.read("README.txt").decode()
+    assert f'"{cfg.output.tab}"' in guide and menu_name(cfg) in guide and "{" not in guide
+    assert not cfg.data_dir.exists()  # nothing is written by asking
+
+
 def test_results_older_than_the_criteria_are_marked(app, folder):
     import os
 
@@ -359,6 +376,7 @@ def test_every_text_exists_in_both_languages():
         for f in ("app.py", "searchform.py")
     )
     used |= set(re.findall(r'"(err_\w+)"', server))
+    used |= {f"map_step_{n}" for n in range(1, 6)} | {"map_guide_file"}
     used |= {f"step_{s}" for s in ("collect", "locate", "flood", "prices", "transit", "read",
                                    "dedup", "score", "sheet")}  # fmt: skip
     assert sorted(used - set(text["en"])) == []

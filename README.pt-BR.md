@@ -111,8 +111,9 @@ partes:
   é copiado para `config/backups/` antes de cada mudança.
 - **Imóveis**: os que passam, em lista e no mapa, com o motivo de cada nota, o que
   ainda falta confirmar, os mapas de enchente desenhados sobre a cidade e o link de
-  cada anúncio. Os reprovados também podem ser mostrados, cada um com o motivo. A
-  planilha pode ser baixada ali.
+  cada anúncio. Os reprovados também podem ser mostrados, cada um com o motivo. **Baixar
+  arquivos** entrega a planilha (`.xlsx`) e
+  [o mapa para instalar dentro dela](#o-mapa-dentro-da-planilha), com as instruções.
 
 **Buscar nos sites** roda todas as etapas e pode levar de alguns minutos a mais de
 uma hora, porque cada site é consultado uma página por vez, com pausa. **Refazer o

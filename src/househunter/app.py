@@ -13,6 +13,7 @@ computer can read the results or change a search.
 from __future__ import annotations
 
 import hmac
+import io
 import json
 import os
 import re
@@ -25,6 +26,7 @@ import threading
 import time
 import traceback
 import webbrowser
+import zipfile
 from collections import deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -39,6 +41,7 @@ from househunter.appdata import region_view, results_view
 from househunter.config import MODES, Config, ConfigError, Region, load_config, load_region
 from househunter.http import PROGRESS_ENV, FetchError, PoliteClient
 from househunter.layers import LayerError
+from househunter.mapcode import menu_name, render
 from househunter.places import ensure, flood_file, neighborhoods_name, read_neighborhoods
 from househunter.searchform import (
     Conflict,
@@ -315,6 +318,8 @@ class App:
                 return self._shape(self._load(self._file(search)), layer)
             case ["searches", search, "sheet"]:
                 return self._sheet(self._load(self._file(search)))
+            case ["searches", search, "map"]:
+                return self._map(self._load(self._file(search)))
         raise Refused(404, "err_not_found")
 
     def _post(self, parts: list[str], sent: dict[str, Any]) -> Reply:
@@ -455,6 +460,20 @@ class App:
             path.read_bytes(),
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         )
+
+    def _map(self, cfg: Config) -> Reply:
+        """The code of the map inside a Google spreadsheet, with how to install it."""
+        code, page = render(cfg)
+        text = json.loads(template("app_text.json"))[self.language]
+        names = {"tab": cfg.output.tab, "menu": menu_name(cfg)}
+        steps = [text[f"map_step_{n}"].format(**names) for n in range(1, 6)]
+        guide = "\n".join(f"{n}. {step}" for n, step in enumerate(steps, 1)) + "\n"
+        packed = io.BytesIO()
+        with zipfile.ZipFile(packed, "w", zipfile.ZIP_DEFLATED) as files:
+            files.writestr("Code.gs", code)
+            files.writestr("Page.html", page)
+            files.writestr(text["map_guide_file"], guide)
+        return Reply(200, packed.getvalue(), "application/zip")
 
     # -- runs ----------------------------------------------------------------------
 

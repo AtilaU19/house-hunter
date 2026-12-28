@@ -116,6 +116,14 @@ main { flex: 1; min-height: 0; }
 .home .good { color: var(--accent); font-weight: 600; }
 .home .warn { color: var(--warn); }
 .home .bad { color: var(--bad); }
+/* files to download */
+.btn.files { float: right; margin: 0 0 6px 10px; }
+.file { display: flex; gap: 16px; align-items: center; justify-content: space-between; padding: 14px 0; border-top: 1px solid var(--line); }
+.file h3 { margin: 0 0 3px; }
+.file .btn { flex: none; }
+.steps-list { margin: 10px 0 0; padding-left: 22px; }
+.steps-list li { margin-bottom: 6px; }
+
 .foot { padding: 8px 14px; border-top: 1px solid var(--line); }
 .foot summary { cursor: pointer; }
 

@@ -104,6 +104,11 @@ def map_config(cfg: Config) -> dict:
     }
 
 
+def menu_name(cfg: Config) -> str:
+    """The spreadsheet menu that opens the map."""
+    return TEXT[cfg.output.language]["menu"]
+
+
 def render(cfg: Config) -> tuple[str, str]:
     """(Code.gs, Page.html) for this configuration."""
     templates = resources.files("househunter") / "templates"
