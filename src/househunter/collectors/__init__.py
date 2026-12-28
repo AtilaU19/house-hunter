@@ -37,6 +37,13 @@ def collector_for(source: str, settings: dict[str, str]) -> Collector | None:
     return PLATFORMS[platform](source, settings)
 
 
+def supports_mode(source: str, settings: dict[str, str], mode: str) -> bool | None:
+    """Whether the source's collector can run a "rent" or "buy" search; None when
+    the source has no collector."""
+    kind = COLLECTORS.get(source) or PLATFORMS.get(settings.get("platform", ""))
+    return None if kind is None else mode in kind.modes
+
+
 __all__ = [
     "COLLECTORS",
     "PLATFORMS",
@@ -45,4 +52,5 @@ __all__ = [
     "CollectorError",
     "Search",
     "collector_for",
+    "supports_mode",
 ]

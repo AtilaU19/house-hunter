@@ -26,6 +26,7 @@ from househunter.read import run_read
 from househunter.sheet import SheetError, run_sheet
 from househunter.state import StateError, StateStore
 from househunter.transit_step import run_transit
+from househunter.wizard import TEXTS, WizardError, run_wizard
 from househunter.xlsx import XlsxError
 
 DEFAULT_CONFIG = Path("config/local.yaml")
@@ -85,6 +86,11 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"search configuration file (default: {DEFAULT_CONFIG})",
     )
     sub = parser.add_subparsers(dest="command", required=True, metavar="command")
+    init = sub.add_parser(
+        "init",
+        help="ask the search's questions and write the configuration file (never overwrites)",
+    )
+    init.add_argument("--language", choices=sorted(TEXTS), default="pt-BR", help="default: pt-BR")
     sub.add_parser("check-config", help="validate the configuration and print a summary")
     status = sub.add_parser("status", help="show recent runs and what changed in each")
     status.add_argument("--runs", type=int, default=10, help="how many runs to show (default 10)")
@@ -141,10 +147,17 @@ def main(argv: list[str] | None = None) -> int:
             f"'{args.command}' is not implemented yet (planned for stage {stage}).", file=sys.stderr
         )
         return 2
+    if args.command == "init":
+        try:
+            run_wizard(args.config, args.config.parent / "regions", language=args.language)
+        except (WizardError, OSError) as exc:
+            print(exc, file=sys.stderr)
+            return 1
+        return 0
     if not args.config.exists() and args.config == DEFAULT_CONFIG:
         print(
-            f"{DEFAULT_CONFIG} not found. Copy config/example.yaml to {DEFAULT_CONFIG} "
-            "and edit it, or pass --config.",
+            f"{DEFAULT_CONFIG} not found. Run house-hunter init to answer a few questions, or "
+            f"copy config/example.yaml to {DEFAULT_CONFIG} and edit it, or pass --config.",
             file=sys.stderr,
         )
         return 1

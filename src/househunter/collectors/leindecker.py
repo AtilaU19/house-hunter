@@ -323,10 +323,11 @@ def parse_search_page(
 
 class LeindeckerCollector:
     name = "leindecker"
+    modes = tuple(_PATHS)
 
     def collect(self, client: PoliteClient, search: Search) -> CollectResult:
         result = CollectResult()
-        if search.mode not in _PATHS:
+        if search.mode not in self.modes:
             result.note = "only rent and buy searches are supported for this site"
             return result
         problems: list[str] = []

@@ -42,20 +42,28 @@ Requires Python 3.10 or newer.
 ```bash
 python -m venv .venv
 .venv/bin/pip install -e ".[dev]"
-cp config/example.yaml config/local.yaml   # edit it with your own criteria
-.venv/bin/house-hunter check-config
+.venv/bin/house-hunter init --language en   # asks for your criteria, writes config/local.yaml
+.venv/bin/house-hunter all                  # runs every step, from the sites to the .xlsx file
 ```
 
-`config/local.yaml` and the `data/` folder are ignored by git.
+`house-hunter init` asks its questions in the terminal (Portuguese by default),
+checks each answer, writes the file only after you confirm the summary and never
+overwrites one. It covers the common choices; the
+[example files](#configuration) show every key, and you can edit the file or
+copy an example instead. `config/local.yaml` and the `data/` folder are ignored
+by git.
 
-A search is for rent or for purchase, never both. For a purchase, start from
-the other example, which has its own data folder, and name the file in each
-command:
+A search is for rent or for purchase, never both. To keep one of each, give the
+second its own file (the purchase file has its own data folder) and name it in
+each command:
 
 ```bash
-cp config/example-buy.yaml config/local-buy.yaml   # also ignored by git
-.venv/bin/house-hunter -c config/local-buy.yaml check-config
+.venv/bin/house-hunter -c config/local-buy.yaml init --language en   # also ignored by git
+.venv/bin/house-hunter -c config/local-buy.yaml all
 ```
+
+Each step of `all` is also a command, and `house-hunter check-config` validates
+the file.
 
 `house-hunter collect` reads the search results of every site in `sources`
 (`--source guarida` for one site) and records them in the local state.
@@ -300,6 +308,7 @@ from OpenStreetMap.
 | 9 | More collectors (Leindecker; QuintoAndar and Lopes refused by their terms) ✅ |
 | 10 | Purchase searches: collection, discount against real sales, condominium fee exception ✅ |
 | 11 | Direct transit line from each property to the places you choose ✅ |
+| 12 | `house-hunter init`: terminal questions that write the search file ✅ |
 
 Known limitations, kept for later fixes, are listed in
 [docs/known-limitations.md](docs/known-limitations.md).

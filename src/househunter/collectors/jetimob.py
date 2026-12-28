@@ -344,6 +344,7 @@ class JetimobCollector:
     """One Jetimob site, named by its source in the region file."""
 
     platform = PLATFORM
+    modes = ("rent",)
 
     def __init__(self, source: str, settings: dict[str, str]) -> None:
         self.name = source
@@ -351,7 +352,7 @@ class JetimobCollector:
 
     def collect(self, client: PoliteClient, search: Search) -> CollectResult:
         result = CollectResult()
-        if search.mode != "rent":
+        if search.mode not in self.modes:
             result.note = "only rent searches are supported for this platform so far"
             return result
         problems: list[str] = []

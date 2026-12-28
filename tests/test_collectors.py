@@ -16,6 +16,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
+from househunter import collectors
 from househunter.collect import run_collection
 from househunter.collectors import COLLECTORS, Search
 from househunter.collectors import auxiliadora as aux
@@ -1309,3 +1310,11 @@ def test_search_carries_the_mode_of_the_configuration():
     tiers = (Tier("P1", neighborhoods=("Bairro Exemplo",)),)
     search = Search.from_config(search_config(tiers, mode="buy"), "auxiliadora")
     assert search.mode == "buy" and search.neighborhoods == ("Bairro Exemplo",)
+
+
+def test_supports_mode_says_which_searches_a_site_can_run():
+    assert collectors.supports_mode("guarida", {}, "rent") is True
+    assert collectors.supports_mode("guarida", {}, "buy") is False
+    assert collectors.supports_mode("leindecker", {}, "buy") is True
+    assert collectors.supports_mode("agency", {"platform": "jetimob"}, "buy") is False
+    assert collectors.supports_mode("agency", {}, "buy") is None  # no collector

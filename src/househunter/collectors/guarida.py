@@ -176,11 +176,12 @@ def _split_place(value: str | None) -> tuple[str | None, str | None]:
 
 class GuaridaCollector:
     name = "guarida"
+    modes = ("rent",)
     _queries = 0
 
     def collect(self, client: PoliteClient, search: Search) -> CollectResult:
         result = CollectResult()
-        if search.mode != "rent":
+        if search.mode not in self.modes:
             result.note = "only rent searches are supported for this site so far"
             return result
         top = int(search.max_price) if search.max_price is not None else None

@@ -126,6 +126,7 @@ class ListingPage:
 
 class Collector(Protocol):
     name: str
+    modes: tuple[str, ...]  # the searches it can run: "rent", "buy"
 
     def collect(self, client: PoliteClient, search: Search) -> CollectResult:
         """Read every search result page; never raise for a block or a cap:

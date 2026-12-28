@@ -44,20 +44,28 @@ Requer Python 3.10 ou mais novo.
 ```bash
 python -m venv .venv
 .venv/bin/pip install -e ".[dev]"
-cp config/example.yaml config/local.yaml   # edite com os seus critérios
-.venv/bin/house-hunter check-config
+.venv/bin/house-hunter init   # pergunta os seus critérios e grava config/local.yaml
+.venv/bin/house-hunter all    # roda todas as etapas, dos sites até o arquivo .xlsx
 ```
 
-`config/local.yaml` e a pasta `data/` são ignorados pelo git.
+`house-hunter init` faz as perguntas no terminal (em português por padrão),
+confere cada resposta, grava o arquivo só depois de você confirmar o resumo e
+nunca sobrescreve um existente. Ele cobre as escolhas comuns; os
+[arquivos de exemplo](#configuração) mostram todas as chaves, e você pode editar
+o arquivo ou copiar um exemplo. `config/local.yaml` e a pasta `data/` são
+ignorados pelo git.
 
-Uma busca é de aluguel ou de compra, nunca as duas. Para compra, comece pelo
-outro exemplo, que tem a própria pasta de dados, e informe o arquivo em cada
-comando:
+Uma busca é de aluguel ou de compra, nunca as duas. Para manter uma de cada, dê
+à segunda o próprio arquivo (o de compra tem a própria pasta de dados) e informe
+esse arquivo em cada comando:
 
 ```bash
-cp config/example-buy.yaml config/local-buy.yaml   # também ignorado pelo git
-.venv/bin/house-hunter -c config/local-buy.yaml check-config
+.venv/bin/house-hunter -c config/local-buy.yaml init   # também ignorado pelo git
+.venv/bin/house-hunter -c config/local-buy.yaml all
 ```
+
+Cada etapa do `all` também é um comando, e `house-hunter check-config` valida o
+arquivo.
 
 `house-hunter collect` lê os resultados de busca de cada site em `sources`
 (`--source guarida` para um só) e os grava no estado local.
@@ -303,6 +311,7 @@ do unpkg (conferido pelo hash publicado) e o fundo do mapa do OpenStreetMap.
 | 9 | Mais coletores (Leindecker; QuintoAndar e Lopes recusados pelos termos) ✅ |
 | 10 | Buscas de compra: coleta, desconto sobre vendas reais, exceção de condomínio ✅ |
 | 11 | Linha direta de transporte de cada imóvel até os locais que você escolher ✅ |
+| 12 | `house-hunter init`: perguntas no terminal que gravam o arquivo da busca ✅ |
 
 As limitações conhecidas, guardadas para correção posterior, estão em
 [docs/known-limitations.pt-BR.md](docs/known-limitations.pt-BR.md).
