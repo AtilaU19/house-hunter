@@ -186,7 +186,7 @@ def test_sales_reference_needs_region_sales_data(tmp_path):
     regions.mkdir()
     text = (REGIONS / "porto_alegre.yaml").read_text(encoding="utf-8")
     start = text.index("sales_data:")
-    end = text.index("# Other public datasets")
+    end = text.index("# Public transport schedule")
     (regions / "porto_alegre.yaml").write_text(text[:start] + text[end:], encoding="utf-8")
     assert "has no sales_data" in problems(buy_raw(), tmp_path, regions)
 

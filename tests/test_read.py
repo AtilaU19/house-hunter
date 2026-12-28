@@ -71,7 +71,15 @@ def test_schema_1_database_is_upgraded_in_place(tmp_path):
     with StateStore(path, now=Clock()) as store:
         seed(store, ad())
     db = sqlite3.connect(path)
-    for table in ("details", "groups", "locations", "flood", "results", "price_references"):
+    for table in (
+        "details",
+        "groups",
+        "locations",
+        "flood",
+        "results",
+        "price_references",
+        "transit",
+    ):
         db.execute(f"DROP TABLE {table}")
     db.execute("UPDATE meta SET value = '1' WHERE key = 'schema_version'")
     db.commit()

@@ -73,7 +73,7 @@ function popup(item, t) {
   box.appendChild(el('h3', '#' + item.position + ' · ' + item.score + ' · ' + (item.tier || '?')));
   var dl = el('dl');
   [[t.address, item.address], [t.neighborhood, item.neighborhood], [t.price, item.price],
-   [t.total, item.total]].forEach(function (pair) {
+   [t.total, item.total], [t.transit, item.transit]].forEach(function (pair) {
     if (pair[1] !== '') { dl.appendChild(el('dt', pair[0])); dl.appendChild(el('dd', pair[1])); }
   });
   box.appendChild(dl);

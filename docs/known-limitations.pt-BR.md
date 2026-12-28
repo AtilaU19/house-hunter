@@ -196,12 +196,14 @@ de enchente já embutem o terreno nos dois cenários usados.
 
 ## Nota (`src/househunter/scoring.py`, `rank.py`)
 
-**L36. O transporte público não é avaliado.** O acesso a um local é a distância
-em linha reta; além de `max_straight_km` fica "a confirmar", nunca reprova. Os
-horários de ônibus da prefeitura estão na `/api/` do portal de dados abertos,
-que o robots.txt dele proíbe.
-*Correção:* ler os arquivos de horários publicados (downloads permitidos) e
-calcular linhas diretas dentro de `max_walk_to_stop_m`.
+**L36. O transporte é um veículo só, estimado.** A linha direta vem dos horários
+publicados da região (GTFS), sem baldeação. A caminhada é a distância em linha
+reta mais 25 %, a 4,8 km/h; a espera é metade do intervalo médio de um dia entre
+terça e quinta (1 a 20 minutos); e a viagem usa os horários informados quando são
+plausíveis, senão a distância a 17 km/h. Em Porto Alegre o arquivo traz só os
+ônibus da cidade: nem ônibus metropolitano nem trem, então um local alcançado só
+por eles aparece sem linha direta. Quando a região não tem horários, o acesso fica
+a confirmar e a etapa avisa.
 
 **L37. No aluguel, a referência de preço vem dos próprios anúncios**, não de
 contratos reais: a mediana do preço pedido por m² no mesmo bairro oficial, com
@@ -228,7 +230,7 @@ um menor com vaga.
 **L38. As curvas da nota estão no código.** Os pesos são configuráveis; as
 formas não: os pontos de orçamento caem de 75 % a 100 % do orçamento, os de
 preço por m² de 80 % a 120 % da referência (100 % na compra), os de acesso do
-limite a 3× o limite.
+limite a 3× o limite ou, por linha direta, de 15 a 45 minutos.
 
 ## Planilha (`src/househunter/sheet.py`, `xlsx.py`, `table.py`)
 
@@ -301,9 +303,8 @@ falha, e o anúncio só sai do ar quando a busca deixa de mostrá-lo.
 
 **L52. Um ponto aproximado no mapa só é descartado depois que a página do
 anúncio é lida.** A plataforma marca isso na página do anúncio; até lá, o
-ponto do resultado de busca é usado para o bairro e a distância da enchente. Um
-anúncio que esse ponto reprova não é lido, então um ponto aproximado pode
-escondê-lo.
+ponto do resultado de busca é usado para o bairro e a distância da enchente. Esse
+ponto sozinho nunca impede a leitura de um anúncio.
 
 **L53. O campo de mobília da plataforma não é lido**, porque o significado dos
 códigos dele não está documentado; o texto do anúncio continua dizendo.

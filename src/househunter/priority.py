@@ -16,9 +16,9 @@ import math
 from dataclasses import replace
 from typing import Any
 
-from househunter.collectors.base import APPROXIMATE_KEY
+from househunter.collectors.base import APPROXIMATE_KEY, UNCONFIRMED_KEY
 from househunter.config import Config
-from househunter.rank import candidate, evaluation, known
+from househunter.rank import candidate, direct_lines, evaluation, known
 from househunter.read import measured, within_region
 from househunter.scoring import ScoreResult, evaluate
 from househunter.state import StateStore
@@ -37,8 +37,9 @@ def _fails_without_page(cfg: Config, store: StateStore, key: str, references: di
         return False
     listing = within_region(listing, cfg.region.bbox)
     page = (store.details(key) or {}).get("page_listing")
-    if page is not None and page.extra.get(APPROXIMATE_KEY):
-        # The page said the map point is the area, not the building.
+    doubtful = page is None and listing.extra.get(UNCONFIRMED_KEY)
+    if doubtful or (page is not None and page.extra.get(APPROXIMATE_KEY)):
+        # The page said, or may still say, that the map point is the area.
         listing = replace(listing, lat=None, lon=None)
     location = store.location(key)
     here = measured(listing, location)
@@ -50,6 +51,7 @@ def _fails_without_page(cfg: Config, store: StateStore, key: str, references: di
             store.flood(key) if here else {},
             references,
             cfg.mode,
+            direct_lines(cfg, store, listing),
         ),
         cfg,
     )
@@ -71,9 +73,7 @@ def reading_order(cfg: Config, store: StateStore, keys: list[str]) -> tuple[list
             continue
         result = evaluation(cfg, store, data, key)
         read_before = data.details.get(key) is not None
-        if not result.passes and (
-            not read_before or _fails_without_page(cfg, store, key, data.references)
-        ):
+        if not result.passes and _fails_without_page(cfg, store, key, data.references):
             excluded.append(key)
             continue
         price = _price(cfg, data.listings[key], result)

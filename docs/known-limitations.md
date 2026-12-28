@@ -183,12 +183,14 @@ layers already encode the terrain for the two scenarios used.
 
 ## Score (`src/househunter/scoring.py`, `rank.py`)
 
-**L36. Transit is not evaluated.** Access to a place is the straight-line
-distance; beyond `max_straight_km` it is "to confirm", never a failure. The
-city's bus schedules are behind the open data portal's `/api/`, which its
-robots.txt disallows.
-*Fix:* read the published schedule files (allowed downloads) and compute direct
-lines within `max_walk_to_stop_m`.
+**L36. Transit is one vehicle, estimated.** The direct line comes from the
+region's published schedule (GTFS), with no transfer. Walking is the straight
+distance plus 25 % at 4.8 km/h, the wait is half the average interval of a
+Tuesday to Thursday (1 to 20 minutes), and the ride uses the stated times when
+they are plausible, else a distance at 17 km/h. In Porto Alegre the file holds the
+city's buses only: no metropolitan bus and no train, so a place reached only by
+them shows no direct line. When a region has no schedule, the access stays to
+confirm and the step says so.
 
 **L37. For rent, the price reference comes from the listings themselves**, not
 from real contracts: the median asking price per m² in the same official
@@ -215,7 +217,7 @@ one minimum, and a lower one with parking.
 **L38. Score curves are fixed in code.** Weights are configurable; the shapes
 are not: budget points fall from 75 % to 100 % of the budget, price per m² from
 80 % to 120 % of the reference (100 % for purchases), access from the limit to
-3× the limit.
+3× the limit or, by a direct line, from 15 to 45 minutes.
 
 ## Spreadsheet (`src/househunter/sheet.py`, `xlsx.py`, `table.py`)
 
@@ -284,8 +286,8 @@ listing is marked gone only when the search stops showing it.
 
 **L52. An approximate map point is dropped only after the listing page is
 read.** The platform marks it on the listing page; until then the search
-result's point is used for the neighborhood and the flood distance. A listing
-that point rules out is not read, so an approximate point can hide it.
+result's point is used for the neighborhood and the flood distance. That
+point alone never keeps a listing from being read.
 
 **L53. The platform's furnished field is not read**, since what its codes mean
 is not documented; the listing text still says it.

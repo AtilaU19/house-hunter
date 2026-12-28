@@ -44,6 +44,9 @@ def slug(name: str) -> str:
 # Set in a listing's extra when its site says the map point is approximate
 # (the area, not the building): such a point is never used.
 APPROXIMATE_KEY = "approximate_location"
+# Set in a search result's extra when only the listing page tells whether the
+# map point is approximate: until it is read, the point rules nothing out.
+UNCONFIRMED_KEY = "location_unconfirmed"
 
 
 @dataclass(frozen=True)

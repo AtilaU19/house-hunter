@@ -75,13 +75,12 @@ sales_data:
     delimiter: ";"
     encoding: utf-8
 
-# Other public datasets used by later steps. The portal's robots.txt disallows
-# its /api/ (the datastore), so later steps read the published files instead.
-open_data:
-  bus_schedules:
-    description: Bus departure times by line (city open data)
-    portal: https://dadosabertos.poa.br
-    datastore_resources: {all: cb96a73e-e18b-4371-95c5-2cf20e359e6c}
+# Public transport schedule in the GTFS format, for the places of a search that
+# ask for a direct line (max_walk_to_stop_m). City buses only, no metropolitan
+# lines and no train. The portal's robots.txt disallows its /api/, not its files.
+transit:
+  license: CC BY (Prefeitura de Porto Alegre, dadosabertos.poa.br)
+  url: https://dadosabertos.poa.br/dataset/1fe9c2c1-9fbe-48ea-841b-61e30597ecd6/resource/b3bce61f-78ee-49eb-be57-6236d82bd5e0/download/arquivo-gtfs.zip
 
 # Listing sites planned for this region. A site works only once its collector
 # exists (see the roadmap in the README). Sites whose robots.txt or terms of use

@@ -78,7 +78,15 @@ KEYS: dict[str, tuple[str, ...]] = {
     "output": ("google_sheet_id", "credentials_env", "xlsx_path", "tab", "language"),
 }
 TOP_KEYS = (*KEYS, "places", "sources", "data_dir", "layers_dir")
-PLACE_KEYS = ("name", "lat", "lon", "max_straight_km", "max_walk_to_stop_m", "required")
+PLACE_KEYS = (
+    "name",
+    "lat",
+    "lon",
+    "max_straight_km",
+    "max_walk_to_stop_m",
+    "max_transit_minutes",
+    "required",
+)
 TIER_KEYS = ("label", "neighborhoods", "near_place", "max_km")
 MIN_DELAY_SECONDS = 2.0
 LANGUAGES = ("en", "pt-BR")
@@ -118,9 +126,15 @@ class Place:
     name: str
     lat: float
     lon: float
-    max_straight_km: float | None = None
+    max_straight_km: float | None = None  # close enough without transit
+    # Or a direct line whose walk at each end is at most this (estimated walk).
     max_walk_to_stop_m: float | None = None
+    max_transit_minutes: float | None = None  # door to door; None: no limit
     required: bool = True
+
+    @property
+    def has_limit(self) -> bool:
+        return self.max_straight_km is not None or self.max_walk_to_stop_m is not None
 
 
 @dataclass(frozen=True)
@@ -153,6 +167,14 @@ class SalesSource:
 
 
 @dataclass(frozen=True)
+class TransitSource:
+    """The region's public transport schedule: a GTFS zip."""
+
+    license: str
+    url: str
+
+
+@dataclass(frozen=True)
 class FloodLayer:
     id: str
     name: str
@@ -168,13 +190,13 @@ class Region:
     neighborhoods: dict[str, Any]
     flood_layers: dict[str, FloodLayer]
     flood_dataset: dict[str, Any]
-    open_data: dict[str, Any]
     sources: tuple[str, ...]
     attribution: tuple[str, ...]
     # Per-site values for this region, such as how the site writes the city in
     # its URLs. Site vocabulary, not search criteria.
     source_settings: dict[str, dict[str, str]] = field(default_factory=dict)
     sales: SalesSource | None = None
+    transit: TransitSource | None = None
 
 
 @dataclass(frozen=True)
@@ -434,12 +456,28 @@ def load_region(path: Path, problems: list[str]) -> Region | None:
         neighborhoods=neighborhoods,
         flood_layers=layers,
         flood_dataset=dataset,
-        open_data=_mapping(data.get("open_data"), f"{where}: open_data", problems),
         sources=sources,
         attribution=_names(data.get("attribution"), f"{where}: attribution", problems),
         source_settings=settings,
         sales=sales,
+        transit=_transit_source(data, where, problems),
     )
+
+
+def _transit_source(data: dict[str, Any], where: str, problems: list[str]) -> TransitSource | None:
+    raw = data.get("transit")
+    if raw is None:
+        return None
+    raw = _mapping(raw, f"{where}: transit", problems)
+    _known_keys(raw, ("license", "url"), f"{where}: transit.", problems)
+    license_ = _text(raw.get("license"), f"{where}: transit.license", problems)
+    if not license_:
+        problems.append(f"{where}: transit.license is required")
+    url = _text(raw.get("url"), f"{where}: transit.url", problems)
+    if not url or not url.startswith("https://") or not url.split("?")[0].endswith(".zip"):
+        problems.append(f"{where}: transit.url must be the https address of a GTFS .zip")
+        return None
+    return TransitSource(license=license_ or "", url=url)
 
 
 def _sales_source(data: dict[str, Any], where: str, problems: list[str]) -> SalesSource | None:
@@ -632,6 +670,18 @@ def _places(data: dict[str, Any], region: Region | None, problems: list[str]) ->
             s, w, n, e = region.bbox
             if not (s <= lat <= n and w <= lon <= e):
                 problems.append(f"{where}: '{name}' is outside the region bounding box")
+        minutes = _number(
+            p.get("max_transit_minutes"), f"{where}.max_transit_minutes", problems, positive=True
+        )
+        if minutes is not None and p.get("max_walk_to_stop_m") is None:
+            problems.append(f"{where}.max_transit_minutes requires max_walk_to_stop_m")
+        required = _bool(p.get("required"), f"{where}.required", problems, default=True)
+        limits = (p.get("max_straight_km"), p.get("max_walk_to_stop_m"))
+        if required and all(v is None for v in limits):
+            problems.append(
+                f"{where}: a required place needs max_straight_km or max_walk_to_stop_m "
+                "(or required: false)"
+            )
         out.append(
             Place(
                 name=name,
@@ -646,7 +696,8 @@ def _places(data: dict[str, Any], region: Region | None, problems: list[str]) ->
                     problems,
                     positive=True,
                 ),
-                required=_bool(p.get("required"), f"{where}.required", problems, default=True),
+                max_transit_minutes=minutes,
+                required=required,
             )
         )
     return tuple(out)
@@ -831,8 +882,11 @@ def load_config(path: str | Path, regions_dir: str | Path | None = None) -> Conf
             f"scoring.weights must add up to 100, they add up to {sum(weights.values()):g}"
         )
 
-    if weights.get("access") and not any(p.max_straight_km is not None for p in places):
-        problems.append("scoring.weights has access: at least one place needs max_straight_km")
+    if weights.get("access") and not any(p.has_limit for p in places):
+        problems.append(
+            "scoring.weights has access: at least one place needs max_straight_km "
+            "or max_walk_to_stop_m"
+        )
     if "condo_fee" in weights and filters is not None and filters.max_condo_fee is None:
         problems.append("filters.max_condo_fee is required when scoring.weights has condo_fee")
 

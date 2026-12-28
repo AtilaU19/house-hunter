@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from househunter import cli
-from househunter.collectors.base import APPROXIMATE_KEY
+from househunter.collectors.base import APPROXIMATE_KEY, UNCONFIRMED_KEY
 from househunter.config import load_config
 from househunter.http import PoliteClient, RawResponse
 from househunter.models import Listing
@@ -141,6 +141,15 @@ def test_a_point_the_page_calls_approximate_does_not_exclude(tmp_path):
     assert worth == ["guarida:1"] and excluded == []
 
 
+def test_a_point_the_page_may_still_call_approximate_does_not_exclude(tmp_path):
+    with StateStore(tmp_path / "s.sqlite") as store:
+        seed(store, replace(ad("1"), extra={UNCONFIRMED_KEY: True}), ad("2"))
+        for key in ("guarida:1", "guarida:2"):
+            locate(store, key, "Cidade Baixa", observed=100.0)  # near the flood
+        worth, excluded = reading_order(cfg(), store, ["guarida:1", "guarida:2"])
+    assert worth == ["guarida:1"] and excluded == ["guarida:2"]
+
+
 def test_unknown_values_never_exclude(tmp_path):
     bare = Listing(source="guarida", source_id="1", url="https://guarida.example.org/1")
     with StateStore(tmp_path / "s.sqlite") as store:
@@ -265,6 +274,7 @@ def test_all_runs_locate_and_flood_before_and_after_read(monkeypatch, capsys):
         "run_locate": "locate",
         "run_flood": "flood",
         "run_prices": "prices",
+        "run_transit": "transit",
         "run_score": "score",
         "run_sheet": "sheet",
     }
@@ -276,9 +286,11 @@ def test_all_runs_locate_and_flood_before_and_after_read(monkeypatch, capsys):
         "locate",
         "flood",
         "prices",
+        "transit",
         "read",
         "locate",
         "flood",
+        "transit",
         "dedup",
         "score",
         "sheet",

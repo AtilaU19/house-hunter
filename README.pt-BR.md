@@ -70,7 +70,9 @@ partir das coordenadas, e `house-hunter flood` mede a distância dele a cada
 camada de enchente (os dois baixam uma vez as camadas públicas para a pasta de
 camadas). `house-hunter prices` transforma as vendas reais da cidade numa
 referência de preço por m² para cada bairro, nas buscas de compra que a pedem
-(veja [Buscas de compra](#buscas-de-compra)). `house-hunter score` aplica os filtros, dá a nota de cada
+(veja [Buscas de compra](#buscas-de-compra)). `house-hunter transit` encontra a
+linha direta de cada anúncio até os locais que pedem uma (veja
+[Locais e transporte](#locais-e-transporte)). `house-hunter score` aplica os filtros, dá a nota de cada
 imóvel e monta o ranking. `house-hunter sheet` grava o ranking no arquivo `.xlsx`
 e, se configurado, numa planilha do Google; `house-hunter all` roda todas as
 etapas em ordem (localiza os anúncios antes de lê-los, para que as páginas
@@ -125,6 +127,21 @@ desconhecido nos demais casos. Os dormitórios só contam quando o texto diz
 "dormitórios"; dependência, sótão ou quarto reversível deixam a contagem para
 confirmar. Chaves na Mão, QuintoAndar e Lopes não são suportados: os termos de uso deles
 proíbem coleta automatizada.
+
+## Locais e transporte
+
+Uma busca pode ter quantos `places` (locais) importarem para você: trabalho, um
+hospital, uma escola. Nenhum é obrigatório. Cada um é alcançado quando o imóvel
+fica a até `max_straight_km` ou, com `max_walk_to_stop_m`, quando um só veículo
+liga os dois, sem baldeação, com no máximo essa caminhada em cada ponta e em no
+máximo `max_transit_minutes` (opcional). A mesma caminhada, direto até o local,
+também basta. Um imóvel que não alcança de nenhum dos
+jeitos um local exigido é reprovado; com `required: false` o local só conta nos
+pontos de `access`. Um anúncio sem coordenadas fica a confirmar.
+
+`house-hunter transit` lê os horários publicados da região (GTFS), baixados de
+novo depois de 30 dias, e a planilha mostra a linha, os minutos estimados de porta
+a porta e onde embarcar.
 
 ## Buscas de compra
 
@@ -186,7 +203,7 @@ sites levantados, e de quais precisam disto, está em
 - `config/example-buy.yaml`: o mesmo para compra. Copie para
   `config/local-buy.yaml`.
 - `config/regions/<região>.yaml`: dados públicos de uma região (limites,
-  bairros oficiais, camadas de enchente, vendas reais, sites suportados e
+  bairros oficiais, camadas de enchente, vendas reais, horários do transporte, sites suportados e
   como cada site escreve a região nas URLs, em `source_settings`). Porto Alegre
   vem como região de exemplo.
 
@@ -285,6 +302,7 @@ do unpkg (conferido pelo hash publicado) e o fundo do mapa do OpenStreetMap.
 | 8 | Mapa interativo dentro da planilha (Apps Script + Leaflet) ✅ |
 | 9 | Mais coletores (Leindecker; QuintoAndar e Lopes recusados pelos termos) ✅ |
 | 10 | Buscas de compra: coleta, desconto sobre vendas reais, exceção de condomínio ✅ |
+| 11 | Linha direta de transporte de cada imóvel até os locais que você escolher ✅ |
 
 As limitações conhecidas, guardadas para correção posterior, estão em
 [docs/known-limitations.pt-BR.md](docs/known-limitations.pt-BR.md).
@@ -304,6 +322,8 @@ guardados neste repositório:
   (<https://dadosabertos.poa.br>). Os arquivos baixados, com cada venda, ficam na
   pasta de camadas (ignorada pelo git); os resultados usam só a mediana de cada
   bairro.
+- Horários do transporte (GTFS), usados só pelos locais com `max_walk_to_stop_m`:
+  Prefeitura de Porto Alegre / EPTC, CC BY (<https://dadosabertos.poa.br>).
 - Dados de mapa © colaboradores do OpenStreetMap, ODbL (fundo do mapa);
   biblioteca de mapa Leaflet (BSD-2-Clause).
 

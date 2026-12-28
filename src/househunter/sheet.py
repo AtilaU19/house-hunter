@@ -66,6 +66,7 @@ COLUMNS: list[tuple[str, str, str]] = [
     ("pets", "Pets", "Aceita animais"),
     ("flood", "Flood distance (m)", "Distância da enchente (m)"),
     ("access", "Distance to places (km)", "Distância aos locais (km)"),
+    ("transit", "Direct line to places", "Linha direta aos locais"),
     ("to_confirm", "To confirm", "A confirmar"),
     ("failures", "Fails", "Reprovado por"),
     ("link", "Link", "Link"),
@@ -114,6 +115,14 @@ _PT_LABELS = {
 }
 
 
+# Labels that end with the name of a place.
+_PT_PLACE_LABELS = (
+    ("too far from ", "longe demais de "),
+    ("no direct line to ", "sem linha direta até "),
+    ("direct line too slow to ", "linha direta demorada demais até "),
+)
+
+
 def column_names(language: str) -> dict[str, str]:
     return {cid: (en if language == "en" else pt) for cid, en, pt in COLUMNS}
 
@@ -125,9 +134,12 @@ def _label(text: str, language: str) -> str:
         return _PT_LABELS[text]
     if text.startswith("near flood area ("):
         return "perto da enchente (" + text[len("near flood area (") :]
+    for start, translated in _PT_PLACE_LABELS:
+        if text.startswith(start):
+            return translated + text[len(start) :]
     if text.startswith("access to "):
         rest = text[len("access to ") :].replace(
-            " (transit not evaluated)", " (ônibus não avaliado)"
+            " (transit not evaluated)", " (transporte não avaliado)"
         )
         return "acesso a " + rest
     return text
@@ -144,6 +156,15 @@ def _value(value: Any, language: str, digits: int = 2) -> Any:
     if isinstance(value, float):
         return round(value, digits)
     return value
+
+
+def _line(line: dict[str, Any] | None, language: str) -> str:
+    """ "T7, ~32 min (240 m to Stop A)": estimates, as the README says."""
+    pt = language == "pt-BR"
+    if line is None:
+        return "sem linha direta" if pt else "no direct line"
+    walk = f"{line['walk_m']} m {'até' if pt else 'to'} {line['stop']}"
+    return f"{line['route']}, ~{line['total_min']} min ({walk})"
 
 
 def _whole(value: float | None) -> int | None:
@@ -194,6 +215,9 @@ def build_rows(cfg: Config, store: StateStore) -> list[dict[str, Any]]:
             f"{name}: {'?' if km is None else round(km, 1)}"
             for name, km in result.get("access_km", {}).items()
         )
+        transit_text = "; ".join(
+            f"{name}: {_line(line, lang)}" for name, line in result.get("transit", {}).items()
+        )
         others = [store.get(k) for k in entry["members"] if k != key]
         values: dict[str, Any] = {
             "id": entry["group_id"],
@@ -223,6 +247,7 @@ def build_rows(cfg: Config, store: StateStore) -> list[dict[str, Any]]:
             "pets": features.get("pets"),
             "flood": flood_text,
             "access": access_text or None,
+            "transit": transit_text or None,
             "to_confirm": "; ".join(_label(t, lang) for t in result["to_confirm"]) or "",
             "failures": "; ".join(_label(t, lang) for t in result["failures"])
             + (

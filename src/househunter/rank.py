@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import statistics
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Any
 
 from househunter.config import Config
@@ -21,7 +21,7 @@ from househunter.dedup_step import run_dedup
 from househunter.models import Listing
 from househunter.places import name_key
 from househunter.read import current, measured
-from househunter.scoring import Candidate, ScoreResult, evaluate
+from househunter.scoring import Candidate, DirectLine, ScoreResult, evaluate
 from househunter.state import StateStore
 
 # Listings needed in a neighborhood before its median R$/m² is a reference.
@@ -69,6 +69,7 @@ def candidate(
     flood: dict[str, float | None],
     references: dict[str, float],
     mode: str,
+    transit: dict[str, DirectLine | None] | None = None,
 ) -> Candidate:
     features = (details or {}).get("features") or {}
     if details is None:
@@ -100,7 +101,33 @@ def candidate(
         renovated=features.get("renovated"),
         price_per_m2_reference=references.get(neighborhood) if neighborhood else None,
         text=text,
+        transit=transit or {},
     )
+
+
+def direct_lines(cfg: Config, store: StateStore, listing: Listing) -> dict[str, DirectLine | None]:
+    """The stored direct line to each place, only when it was computed for the
+    listing's current coordinates and the place as configured now. A region
+    without a schedule has none, even if one was stored before."""
+    out: dict[str, DirectLine | None] = {}
+    if cfg.region.transit is None or listing.lat is None or listing.lon is None:
+        return out
+    stored = store.transit(listing.key)
+    for p in cfg.places:
+        data = stored.get(p.name)
+        if data is None or data["place"] != [p.lat, p.lon, p.max_walk_to_stop_m]:
+            continue
+        lat, lon = data["home"]
+        if abs(lat - listing.lat) >= 1e-7 or abs(lon - listing.lon) >= 1e-7:
+            continue
+        option = data["option"]
+        out[p.name] = option and DirectLine(
+            route=option["route"],
+            stop=option["stop"],
+            walk_m=option["walk_m"],
+            total_min=option["total_min"],
+        )
+    return out
 
 
 @dataclass(frozen=True)
@@ -176,7 +203,15 @@ def evaluation(cfg: Config, store: StateStore, data: Known, key: str) -> ScoreRe
     merged, location = data.listings[key], data.locations[key]
     flood = store.flood(key) if measured(merged, location) else {}
     return evaluate(
-        candidate(merged, data.details[key], location, flood, data.references, cfg.mode),
+        candidate(
+            merged,
+            data.details[key],
+            location,
+            flood,
+            data.references,
+            cfg.mode,
+            direct_lines(cfg, store, merged),
+        ),
         cfg,
     )
 
@@ -268,6 +303,10 @@ def run_score(
                         "monthly_total": r.result.monthly_total,
                         "total_complete": r.result.total_complete,
                         "access_km": r.result.access_km,
+                        "transit": {
+                            name: None if line is None else asdict(line)
+                            for name, line in r.result.transit.items()
+                        },
                         "price_per_m2": r.result.price_per_m2,
                         "reference_per_m2": r.result.reference_per_m2,
                         "discount": r.result.discount,

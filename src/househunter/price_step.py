@@ -6,31 +6,24 @@ needed: the references come from the active listings in the state. With
 downloaded once into the layers folder and read, and the references replace the
 stored ones as a whole.
 
-The city publishes these files monthly. A copy older than ``REFRESH_DAYS`` is
-downloaded again to a temporary name, checked, and then replaces the old copy.
-If that fails the old copy is kept and the report says so: a good file is never
-deleted.
+The city publishes these files again from time to time: see refresh.py.
 """
 
 from __future__ import annotations
 
-import os
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from househunter.config import Config
-from househunter.http import FetchError, PoliteClient, client_from_config
+from househunter.http import PoliteClient, client_from_config
 from househunter.layers import LayerError
-from househunter.places import ensure, layers_dir, name_key
+from househunter.places import layers_dir, name_key
+from househunter.refresh import fetch
 from househunter.sales import SalesError, SalesRule, references
 from househunter.state import StateStore
-
-REFRESH_DAYS = 30
-# The temporary copy keeps the file's extension: the check reads it by extension.
-TEMP_TAG = ".new"
 
 
 @dataclass(frozen=True)
@@ -87,37 +80,6 @@ def _checker(cfg: Config, today: date) -> Callable[[Path], object]:
     return check
 
 
-def _age_days(path: Path, today: date) -> int:
-    return (today - datetime.fromtimestamp(path.stat().st_mtime).date()).days
-
-
-def _fetch(
-    url: str,
-    target: Path,
-    client: PoliteClient,
-    report: Callable[[str], None],
-    check: Callable[[Path], object],
-    today: date,
-) -> str:
-    """'downloaded', 'refreshed', 'current' or 'kept'. Raises when a new file fails."""
-    if not target.exists():
-        ensure(target, url, client, report, check)
-        return "downloaded"
-    if _age_days(target, today) <= REFRESH_DAYS:
-        return "current"
-    temp = target.with_name(f"{target.stem}{TEMP_TAG}{target.suffix}")
-    try:
-        report(f"refreshing {target.name} (older than {REFRESH_DAYS} days) ...")
-        client.download(url, temp)
-        check(temp)
-    except (LayerError, FetchError, OSError) as exc:
-        temp.unlink(missing_ok=True)
-        report(f"refresh of {target.name} failed ({exc}); keeping the previous copy")
-        return "kept"
-    os.replace(temp, target)
-    return "refreshed"
-
-
 def run_prices(
     cfg: Config,
     client: PoliteClient | None = None,
@@ -140,7 +102,7 @@ def run_prices(
     counts = {"downloaded": 0, "refreshed": 0, "kept": 0, "current": 0}
     for url in sales.files:
         target = local_file(cfg, url)
-        counts[_fetch(url, target, client, report, check, today)] += 1
+        counts[fetch(url, target, client, report, check, today)] += 1
         paths.append(target)
     try:
         refs = references(paths, sales.format, _rule(cfg), today)

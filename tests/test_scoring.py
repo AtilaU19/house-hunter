@@ -396,7 +396,9 @@ def test_access_unknown_coordinates_earn_zero_and_confirm():
 
 def test_access_without_limited_places_is_full():
     cfg = rent_cfg()
-    cfg = replace(cfg, places=(replace(cfg.places[0], max_straight_km=None),))
+    cfg = replace(
+        cfg, places=(replace(cfg.places[0], max_straight_km=None, max_walk_to_stop_m=None),)
+    )
     point = at_km(30.0)
     result = evaluate(make(lat=point[0], lon=point[1]), cfg)
     assert result.components["access"] == pytest.approx(20.0)
@@ -563,7 +565,7 @@ def test_unknown_tier_is_not_shown_as_the_catch_all():
     assert result.tier is None and "neighborhood tier" in result.to_confirm
 
 
-def test_required_place_without_distance_limit_is_to_confirm():
+def test_required_place_that_accepts_a_line_is_to_confirm_until_it_is_looked_up():
     from dataclasses import replace
 
     from househunter.config import Place
@@ -571,7 +573,7 @@ def test_required_place_without_distance_limit_is_to_confirm():
 
     cfg = replace(
         _rent_config_for_review(),
-        places=(Place("Lugar Exemplo", -30.03, -51.22, max_straight_km=None, required=True),),
+        places=(Place("Lugar Exemplo", -30.03, -51.22, max_walk_to_stop_m=750),),
     )
     c = replace(_buy_candidate_for_review(sale_price=1), mode="rent", rent=1000)
     result = evaluate(c, cfg)

@@ -39,7 +39,7 @@ places:
     lat: -30.0277
     lon: -51.2276
     max_straight_km: 2.0
-    max_walk_to_stop_m: 750
+    max_walk_to_stop_m: 750  # or a direct line; see config/example.yaml
     required: true
 
 neighborhoods:

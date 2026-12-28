@@ -204,6 +204,7 @@ def test_schema_4_database_is_upgraded_to_hold_results(tmp_path):
     db = sqlite3.connect(path)
     db.execute("DROP TABLE results")
     db.execute("DROP TABLE price_references")  # added in schema 6
+    db.execute("DROP TABLE transit")  # added in schema 7
     db.execute("UPDATE meta SET value = '4' WHERE key = 'schema_version'")
     db.commit()
     db.close()

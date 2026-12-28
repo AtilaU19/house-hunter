@@ -30,6 +30,7 @@ from urllib.parse import quote, urljoin, urlsplit
 from househunter.collectors.base import (
     APPROXIMATE_KEY,
     RESULT_ERRORS,
+    UNCONFIRMED_KEY,
     CollectorError,
     CollectResult,
     ListingPage,
@@ -135,7 +136,10 @@ def parse_search_page(html: str, site: Site) -> tuple[int | None, list[Listing],
     listings, problems = [], []
     for item in items(state.get("items")):
         try:
-            listings.append(from_item(mapping(item), site))
+            listing = from_item(mapping(item), site)
+            if listing.lat is not None:
+                listing = replace(listing, extra={**listing.extra, UNCONFIRMED_KEY: True})
+            listings.append(listing)
         except RESULT_ERRORS as exc:
             problems.append(f"skipped a result: {type(exc).__name__}: {exc}")
     return (total if isinstance(total, int) and total >= 0 else None), listings, problems

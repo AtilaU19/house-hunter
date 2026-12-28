@@ -30,8 +30,11 @@ places:
     lat: -30.0277
     lon: -51.2276
     max_straight_km: 2.0      # close enough without transit
-    max_walk_to_stop_m: 750   # or a direct bus line within this walk
-    required: true
+    # Or a direct line (no transfer), walking at most this at each end (or all the
+    # way to the place). Optional: without it, a property beyond max_straight_km fails.
+    max_walk_to_stop_m: 750
+    max_transit_minutes: 45   # door to door, estimated; optional (no limit when omitted)
+    required: true            # false: it counts in the score and fails nothing
 
 # Neighborhood tiers, checked in order. The neighborhood is the official one,
 # computed from the coordinates. A tier with no condition matches everything.

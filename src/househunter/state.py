@@ -21,7 +21,7 @@ from typing import Any
 
 from househunter.models import PRICE_FIELDS, Listing
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 _TABLES = frozenset(
     {
         "meta",
@@ -34,6 +34,7 @@ _TABLES = frozenset(
         "flood",
         "results",
         "price_references",
+        "transit",
     }
 )
 
@@ -105,6 +106,17 @@ CREATE TABLE price_references (
     computed_at TEXT NOT NULL
 );
 """
+# The quickest direct line from each listing to each place that asks for one,
+# with what it was computed for. Replaced as a whole. Added in schema 7.
+_TRANSIT = """
+CREATE TABLE transit (
+    key TEXT NOT NULL REFERENCES listings(key),
+    place TEXT NOT NULL,
+    data TEXT NOT NULL,
+    computed_at TEXT NOT NULL,
+    PRIMARY KEY (key, place)
+);
+"""
 # Upgrades from each older schema, applied in order, each in one transaction.
 _UPGRADES = {
     1: (
@@ -131,6 +143,11 @@ _UPGRADES = {
         "BEGIN;\n"
         + _PRICE_REFERENCES
         + "UPDATE meta SET value = '6' WHERE key = 'schema_version';\nCOMMIT;\n"
+    ),
+    6: (
+        "BEGIN;\n"
+        + _TRANSIT
+        + "UPDATE meta SET value = '7' WHERE key = 'schema_version';\nCOMMIT;\n"
     ),
 }
 
@@ -208,6 +225,7 @@ CREATE TABLE observations (
 {places}
 {results}
 {price_references}
+{transit}
 INSERT INTO meta (key, value) VALUES ('schema_version', '{version}');
 COMMIT;
 """
@@ -296,6 +314,7 @@ class StateStore:
                         places=_PLACES,
                         results=_RESULTS,
                         price_references=_PRICE_REFERENCES,
+                        transit=_TRANSIT,
                     )
                 )
             except sqlite3.Error:
@@ -669,6 +688,24 @@ class StateStore:
     def flood(self, key: str) -> dict[str, float | None]:
         rows = self._db.execute("SELECT layer, distance_m FROM flood WHERE key = ?", (key,))
         return {r[0]: r[1] for r in rows}
+
+    def replace_transit(self, rows: dict[str, dict[str, dict[str, Any]]]) -> None:
+        """Replace every direct line: {listing key: {place name: data}}."""
+        now = self._stamp()
+        with self._tx() as db:
+            db.execute("DELETE FROM transit")
+            db.executemany(
+                "INSERT INTO transit (key, place, data, computed_at) VALUES (?, ?, ?, ?)",
+                [
+                    (key, place, json.dumps(data, ensure_ascii=False), now)
+                    for key, places in rows.items()
+                    for place, data in places.items()
+                ],
+            )
+
+    def transit(self, key: str) -> dict[str, dict[str, Any]]:
+        rows = self._db.execute("SELECT place, data FROM transit WHERE key = ?", (key,))
+        return {r[0]: json.loads(r[1]) for r in rows}
 
     # -- price references (stage 2b) -----------------------------------------------
 

@@ -248,7 +248,6 @@ def test_null_weight_does_not_produce_a_misleading_sum(tmp_path):
     "mutate, raw, expected",
     [
         (None, "", "the region file is empty"),
-        (lambda r: r.update(open_data=["x"]), None, "open_data' must be a mapping"),
         (lambda r: r.update(neighborhoods=["a"]), None, "neighborhoods' must be a mapping"),
         (
             lambda r: r.update(flood_layers=["observed_2024"]),
@@ -379,7 +378,9 @@ def test_condo_fee_weight_needs_a_condo_limit(tmp_path):
 def test_access_weight_needs_a_measurable_place(tmp_path):
     d = example()
     for p in d["places"]:
-        p.pop("max_straight_km", None)
+        for k in ("max_straight_km", "max_walk_to_stop_m", "max_transit_minutes"):
+            p.pop(k, None)
+        p["required"] = False
     assert "at least one place needs max_straight_km" in problems(d, tmp_path)
 
 

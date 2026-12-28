@@ -68,7 +68,9 @@ coordinates, and `house-hunter flood` measures its distance to each flood layer
 (both download their public layers once into the layers folder).
 `house-hunter prices` reads the city's real sales into a reference price per m²
 for each neighborhood, for purchase searches that ask for it (see
-[Purchase searches](#purchase-searches)).
+[Purchase searches](#purchase-searches)). `house-hunter transit` finds the direct
+line from each listing to the places that ask for one (see
+[Places and transit](#places-and-transit)).
 `house-hunter score` applies the filters, scores each property and ranks them.
 `house-hunter sheet` writes the ranking to the `.xlsx` file and, when configured,
 to a Google Sheet; `house-hunter all` runs every step in
@@ -124,6 +126,21 @@ otherwise. Bedrooms count only when the text says "dormitórios"; a dependência
 sótão or reversible room leaves the count to be confirmed.
 Chaves na Mão, QuintoAndar and Lopes are not supported: their terms of use
 forbid automated collection.
+
+## Places and transit
+
+A search can hold any number of `places` that matter to you: work, a hospital, a
+school. None is needed. Each one is reached when the property is within
+`max_straight_km` or, with `max_walk_to_stop_m`, when a single vehicle links
+them, with no transfer, walking at most that much at each end and taking at most
+`max_transit_minutes` (optional). The same walk, straight to the place, is also
+enough. A property that reaches a required place in
+neither way fails; with `required: false` the place only counts in the `access`
+points. A listing without coordinates stays to confirm.
+
+`house-hunter transit` reads the region's published schedule (GTFS), downloaded
+again after 30 days, and the spreadsheet shows the line, the estimated minutes
+door to door and where to board.
 
 ## Purchase searches
 
@@ -184,7 +201,7 @@ of surveyed sites and which ones need this is in
 - `config/example-buy.yaml`: the same for a purchase. Copy it to
   `config/local-buy.yaml`.
 - `config/regions/<region>.yaml`: public data for a region (bounding box,
-  official neighborhood boundaries, flood layers, real sales, supported sites and
+  official neighborhood boundaries, flood layers, real sales, transit schedule, supported sites and
   how each site writes the region in its URLs, under `source_settings`). Porto
   Alegre, Brazil, is included as the example region.
 
@@ -282,6 +299,7 @@ from OpenStreetMap.
 | 8 | Interactive map inside the sheet (Apps Script + Leaflet) ✅ |
 | 9 | More collectors (Leindecker; QuintoAndar and Lopes refused by their terms) ✅ |
 | 10 | Purchase searches: collection, discount against real sales, condominium fee exception ✅ |
+| 11 | Direct transit line from each property to the places you choose ✅ |
 
 Known limitations, kept for later fixes, are listed in
 [docs/known-limitations.md](docs/known-limitations.md).
@@ -301,6 +319,8 @@ stored in this repository:
   CC BY (<https://dadosabertos.poa.br>). The downloaded files, with each sale,
   stay in the layers folder (ignored by git); the results use only the median
   per neighborhood.
+- Transit schedule (GTFS), used only by places with `max_walk_to_stop_m`:
+  Prefeitura de Porto Alegre / EPTC, CC BY (<https://dadosabertos.poa.br>).
 - Map data © OpenStreetMap contributors, ODbL (map tiles); map library
   Leaflet (BSD-2-Clause).
 

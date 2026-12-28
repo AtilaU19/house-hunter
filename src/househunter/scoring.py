@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 
 from househunter.config import Config, Place
 from househunter.places import name_key
+from househunter.transit import WALK_DETOUR_FACTOR
 
 
 @dataclass(frozen=True)
@@ -46,6 +47,18 @@ class Candidate:
     # Without it, what only the text can tell (bedrooms in words, elevator,
     # floor, renovation) is one note, not one note each.
     text: str
+    # place -> the quickest direct line, None when there is none; absent: not evaluated.
+    transit: dict[str, DirectLine | None] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class DirectLine:
+    """The quickest single vehicle from a property to a place (an estimate)."""
+
+    route: str
+    stop: str  # where to board
+    walk_m: int  # from home to the boarding stop
+    total_min: int  # door to door: walks, average wait and ride
 
 
 @dataclass(frozen=True)
@@ -59,6 +72,8 @@ class ScoreResult:
     monthly_total: float | None  # rent mode: rent + condo + tax + other fees, None if rent unknown
     total_complete: bool  # every part of the monthly total is stated
     access_km: dict[str, float | None] = field(default_factory=dict)  # place -> straight km
+    # place -> the quickest direct line, None when there is none; absent: not evaluated.
+    transit: dict[str, DirectLine | None] = field(default_factory=dict)
     # R$/m² of the price the mode uses (rent or sale), the reference of the
     # neighborhood and the discount in percent (negative: dearer). None: unknown.
     price_per_m2: float | None = None
@@ -72,6 +87,8 @@ BUDGET_FULL_SHARE = 0.75  # monthly total at or below 75% of the budget: full po
 PRICE_FULL_SHARE = 0.8  # price per m² at or below 80% of the reference: full points
 RENT_ZERO_SHARE = 1.2  # rent per m² at or above 120% of the reference: no points
 BUY_ZERO_SHARE = 1.0  # sale price per m² at or above the reference: no points
+ACCESS_FULL_MINUTES = 15.0  # a direct trip up to this long gets every access point
+ACCESS_ZERO_MINUTES = 45.0  # and none from this long on
 ACCESS_ZERO_FACTOR = 3.0  # access points reach zero at 3 x max_straight_km
 CONDO_FULL_SHARE = 0.5  # condo fee at or below half of the limit: full points
 LOW_FLOOR = 2
@@ -317,6 +334,31 @@ def _filter_listed(cfg: Config, c: Candidate, n: _Notes) -> None:
     n.fail("neighborhood not listed")
 
 
+def _reach(c: Candidate, p: Place, km: float | None) -> tuple[bool | None, float, str]:
+    """(whether the property reaches the place, share of the access points, what to
+    say when it does not or is unknown). Near enough, or a direct line within the
+    walk and the time the configuration accepts, is enough."""
+    if km is None:
+        return None, 0.0, f"access to {p.name}"
+    on_foot_km = (p.max_walk_to_stop_m or 0.0) / WALK_DETOUR_FACTOR / 1000
+    if km <= max(p.max_straight_km or 0.0, on_foot_km):
+        return True, 1.0, ""
+    share = 0.0
+    if p.max_straight_km is not None:
+        share = _ramp(km, p.max_straight_km, ACCESS_ZERO_FACTOR * p.max_straight_km)
+    if p.max_walk_to_stop_m is None:
+        return False, share, f"too far from {p.name}"
+    if p.name not in c.transit:
+        return None, share, f"access to {p.name} (transit not evaluated)"
+    line = c.transit[p.name]
+    if line is None:
+        return False, share, f"no direct line to {p.name}"
+    share = max(share, _ramp(line.total_min, ACCESS_FULL_MINUTES, ACCESS_ZERO_MINUTES))
+    if p.max_transit_minutes is not None and line.total_min > p.max_transit_minutes:
+        return False, share, f"direct line too slow to {p.name}"
+    return True, share, ""
+
+
 def _filter_location(cfg: Config, c: Candidate, n: _Notes, access_km: dict) -> None:
     if cfg.excluded_neighborhoods:
         if c.neighborhood is None:
@@ -327,11 +369,11 @@ def _filter_location(cfg: Config, c: Candidate, n: _Notes, access_km: dict) -> N
     for p in cfg.places:
         if not p.required:
             continue
-        km = access_km[p.name]
-        if km is None:
-            n.confirm(f"access to {p.name}")
-        elif p.max_straight_km is None or km > p.max_straight_km:
-            n.confirm(f"access to {p.name} (transit not evaluated)")
+        reached, _, note = _reach(c, p, access_km[p.name])
+        if reached is False:
+            n.fail(note)
+        elif reached is None:
+            n.confirm(note)
 
 
 def _filter_flood(cfg: Config, c: Candidate, n: _Notes) -> None:
@@ -413,20 +455,17 @@ def _fraction(
             return 1.0
         return (count - 1 - tier_index) / (count - 1)
     if key == "access":
-        scored = [p for p in cfg.places if p.max_straight_km is not None]
+        scored = [p for p in cfg.places if p.has_limit]
         if not scored:
             # No place to measure: the same points for every property (a
             # property of the configuration, not of the listing).
             return 1.0
         shares = []
         for p in scored:
-            km = access_km[p.name]
-            if km is None:
-                n.confirm(f"access to {p.name}")
-                shares.append(0.0)
-            else:
-                m = p.max_straight_km
-                shares.append(_ramp(km, m, ACCESS_ZERO_FACTOR * m))
+            reached, share, note = _reach(c, p, access_km[p.name])
+            if reached is None:
+                n.confirm(note)
+            shares.append(share)
         return sum(shares) / len(shares)
     if key in ("price_per_m2", "discount"):
         zero = RENT_ZERO_SHARE if key == "price_per_m2" else BUY_ZERO_SHARE
@@ -519,6 +558,7 @@ def evaluate(candidate: Candidate, cfg: Config) -> ScoreResult:
         monthly_total=total,
         total_complete=complete,
         access_km=access_km,
+        transit=dict(c.transit),
         price_per_m2=None if unit is None else round(unit, 2),
         reference_per_m2=c.price_per_m2_reference,
         discount=None if discount is None else round(discount, 2),

@@ -246,6 +246,7 @@ def test_schema_5_database_is_upgraded_and_keeps_its_data(tmp_path):
         run(store, ad("1", rent=1500))
     db = sqlite3.connect(path)
     db.execute("DROP TABLE price_references")
+    db.execute("DROP TABLE transit")
     db.execute("UPDATE meta SET value = '5' WHERE key = 'schema_version'")
     db.commit()
     db.close()
@@ -266,7 +267,7 @@ def test_schema_5_database_is_upgraded_and_keeps_its_data(tmp_path):
     db = sqlite3.connect(path)
     (version,) = db.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
     db.close()
-    assert version == "6"
+    assert version == "7"
 
 
 def test_price_references_are_replaced_as_a_whole(tmp_path):

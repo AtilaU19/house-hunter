@@ -25,6 +25,7 @@ from househunter.rank import run_score
 from househunter.read import run_read
 from househunter.sheet import SheetError, run_sheet
 from househunter.state import StateError, StateStore
+from househunter.transit_step import run_transit
 from househunter.xlsx import XlsxError
 
 DEFAULT_CONFIG = Path("config/local.yaml")
@@ -98,17 +99,21 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("map", help="write the Apps Script code of the map inside the spreadsheet")
     sub.add_parser(
         "all",
-        help="run every step in order: collect, locate, flood, prices, read, locate, flood, "
-        "dedup, score, sheet (the first locate and flood let read skip listings that cannot "
-        "pass and spend its requests on the best ones; prices come before read because the "
-        "discount orders it; the second locate and flood place the listings whose coordinates "
-        "came from their page)",
+        help="run every step in order: collect, locate, flood, prices, transit, read, locate, "
+        "flood, transit, dedup, score, sheet (what comes before read lets it skip listings that "
+        "cannot pass and spend its requests on the best ones; the second locate, flood and "
+        "transit place the listings whose coordinates came from their page)",
     )
     sub.add_parser("flood", help="measure each listing's distance to the flood layers")
     sub.add_parser(
         "prices",
         help="reference R$/m² per neighborhood from real sales (buy, source sales); "
         "downloads the sales files when missing or older than 30 days",
+    )
+    sub.add_parser(
+        "transit",
+        help="direct line from each listing to the places with max_walk_to_stop_m; "
+        "downloads the region's GTFS file when missing or older than 30 days",
     )
     collect = sub.add_parser("collect", help="collect listings from each configured site")
     collect.add_argument(
@@ -156,8 +161,13 @@ def main(argv: list[str] | None = None) -> int:
         return _read(cfg, args.source)
     if args.command == "import":
         return _import(cfg, args.paths)
-    if args.command in ("locate", "flood", "prices"):
-        step = {"locate": run_locate, "flood": run_flood, "prices": run_prices}[args.command]
+    if args.command in ("locate", "flood", "prices", "transit"):
+        step = {
+            "locate": run_locate,
+            "flood": run_flood,
+            "prices": run_prices,
+            "transit": run_transit,
+        }[args.command]
         try:
             step(cfg)
         except (ValueError, LayerError, FetchError, OSError) as exc:
@@ -188,9 +198,11 @@ def main(argv: list[str] | None = None) -> int:
                 run_locate,
                 run_flood,
                 run_prices,
+                run_transit,
                 run_read,
                 run_locate,
                 run_flood,
+                run_transit,
                 run_dedup,
                 run_score,
                 run_sheet,
