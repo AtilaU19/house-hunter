@@ -241,7 +241,8 @@ prevalece, e um site que pede mais de 60 segundos é pulado), o máximo de requi
 incluído na identificação (User-Agent) e por quanto tempo as páginas baixadas
 são reaproveitadas (`cache_hours`; `0` desliga o cache). `read.max_pages_per_site` limita
 as páginas de anúncio lidas por site numa rodada (`max_requests_per_site` continua valendo): os melhores anúncios vêm
-primeiro e os outros esperam a próxima. Um site cujo
+primeiro e os outros esperam a próxima. Uma página cuja conexão cai ou esgota o
+tempo é pedida mais uma vez, depois da mesma pausa. Um site cujo
 `robots.txt` não pode ser lido é pulado; um que responde a ele com 403 ou 429
 conta como bloqueio.
 

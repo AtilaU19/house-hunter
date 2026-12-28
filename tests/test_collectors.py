@@ -684,6 +684,8 @@ def test_other_helpers():
     assert count("2") == 2 and count("2 dormitórios") == 2 and count("dois") is None
     assert count(2.5) is None and count(True) is None and count("2,5") is None
     assert count("2 a 3") is None
+    assert count("-1") is None and money("R$ -5") is None
+    assert number("Área - 68") == 68
     assert coordinates("-30.1", "-51.2") == (-30.1, -51.2)
     assert coordinates("0", "0") == (None, None)
     assert coordinates("0", "-51.2") == (None, None) and coordinates("-30.1", "0") == (None, None)

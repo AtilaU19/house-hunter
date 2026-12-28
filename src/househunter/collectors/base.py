@@ -142,6 +142,7 @@ _BR_THOUSANDS = re.compile(r"\d{1,3}(?:\.\d{3})+(?:,\d+)?")  # 1.500 / 1.234,56
 _BR_DECIMAL = re.compile(r"\d+(?:,\d+)?")  # 1500 / 62,48
 _DOT_DECIMAL = re.compile(r"\d+\.\d{1,2}")  # 62.48 (a dot followed by 1-2 digits)
 _NUMBER_TOKEN = re.compile(r"\d[\d.,]*")
+_NEGATIVE = re.compile(r"(?:^|[\s$])-\d")
 
 
 def _parse_amount(token: str) -> float | None:
@@ -163,8 +164,8 @@ def _amount(value: Any) -> float | None:
     if not isinstance(value, str):
         return None  # a list or an object where a number belongs: a changed layout
     tokens = _NUMBER_TOKEN.findall(value)
-    if len(tokens) != 1:
-        return None  # no number, or several ("2 a 3"): not guessed
+    if len(tokens) != 1 or _NEGATIVE.search(value):
+        return None  # no number, several ("2 a 3") or a negative one: not guessed
     return _parse_amount(tokens[0])
 
 

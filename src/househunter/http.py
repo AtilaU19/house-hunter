@@ -10,6 +10,8 @@ Rules (see the README):
   means "disallow all" and 403/429 count as a block, as anywhere;
 - an honest User-Agent naming the project, never a browser imitation;
 - a cap on requests per host per run;
+- a page whose connection drops or times out is asked for once more, after the
+  same pause and counting in the cap; an answer, whatever it is, never is;
 - the first block (HTTP 403 or 429, or a CAPTCHA/verification page with any
   status) stops the host for the rest of the run; nothing tries to work around
   it. A host is its name: "site.test" and "site.test:443" share one state;
@@ -74,6 +76,10 @@ _BLOCK_PAGE_PATTERNS = [
 
 class FetchError(Exception):
     """A request could not be completed."""
+
+
+class Unanswered(FetchError):
+    """The connection failed, dropped or timed out before a whole answer."""
 
 
 class Blocked(FetchError):
@@ -162,13 +168,19 @@ def urllib_transport(
         except urllib.error.HTTPError as exc:
             response = exc
         with response:
-            body = response.read(max_bytes + 1)
             status = response.status if hasattr(response, "status") else response.code
             hdrs = {k.lower(): v for k, v in response.headers.items()}
+            try:
+                body = response.read(max_bytes + 1)
+            except (OSError, http.client.HTTPException):
+                if status == 200:
+                    raise
+                body = b""  # the status is the answer: a refusal is never asked again
     except (OSError, http.client.HTTPException, ValueError) as exc:
         # URLError and timeouts are OSError; a truncated body or a malformed
         # status line is HTTPException.
-        raise FetchError(f"{url}: {getattr(exc, 'reason', None) or exc!r}") from exc
+        kind = FetchError if isinstance(exc, ValueError) else Unanswered
+        raise kind(f"{url}: {getattr(exc, 'reason', None) or exc!r}") from exc
     if len(body) > max_bytes:
         raise FetchError(f"{url}: response larger than {max_bytes} bytes")
     return RawResponse(status, url, hdrs, body)
@@ -441,7 +453,11 @@ class PoliteClient:
             return cached
         target = url
         for _ in range(self.max_redirects + 1):
-            raw = self._fetch(target, check_robots=True)
+            try:
+                raw = self._fetch(target, check_robots=True)
+            except Unanswered as exc:
+                log.info("no answer, asking once more: %s", exc)
+                raw = self._fetch(target, check_robots=True)
             location = raw.headers.get("location")
             if follow and raw.status in REDIRECT_STATUSES and location:
                 target = urljoin(target, location)

@@ -239,7 +239,8 @@ maximum number of requests per site in one run, an optional contact added to
 the User-Agent, and how long downloaded pages are reused (`cache_hours`; `0`
 turns the cache off). `read.max_pages_per_site` limits the listing pages read
 per site in one run (`max_requests_per_site` still applies): the best listings go first and the others wait for the next
-run. A site whose `robots.txt` cannot be read is skipped; one
+run. A page whose connection drops or times out is asked for once more, after
+the same pause. A site whose `robots.txt` cannot be read is skipped; one
 that answers it with 403 or 429 counts as a block.
 
 ### Another city

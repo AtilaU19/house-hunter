@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -11,6 +12,7 @@ from househunter.http import (
     FetchError,
     PoliteClient,
     RawResponse,
+    Unanswered,
     looks_blocked,
 )
 
@@ -260,6 +262,62 @@ def test_network_errors_surface_as_fetch_errors():
     web = FakeWeb({"https://a.org/robots.txt": ROBOTS_OK, "https://a.org/1": FetchError("timeout")})
     with pytest.raises(FetchError, match="timeout"):
         client(web).get("https://a.org/1")
+
+
+def test_a_page_without_answer_is_asked_for_once_more():
+    def run(failures, cap=10, error=Unanswered):
+        sent = []
+
+        def transport(url, headers, timeout, max_bytes):
+            if url.endswith("/robots.txt"):
+                return RawResponse(404, url, {}, b"")
+            sent.append(clock[0])
+            if len(sent) <= failures:
+                raise error(f"{url}: timed out")
+            return RawResponse(200, url, {}, b"ok")
+
+        clock = [0.0]
+        c = PoliteClient(
+            delay_seconds=2,
+            max_requests_per_host=cap,
+            transport=transport,
+            clock=lambda: clock[0],
+            sleep=lambda s: clock.__setitem__(0, clock[0] + s),
+        )
+        try:
+            return c.get("https://site.test/a").status, sent
+        except FetchError as exc:
+            return type(exc), sent
+
+    assert run(1) == (200, [2.0, 4.0])  # after the usual pause
+    assert run(2) == (Unanswered, [2.0, 4.0])  # never a third time
+    assert run(1, cap=2) == (BudgetExhausted, [2.0])  # it counts in the cap
+    assert run(1, error=FetchError) == (FetchError, [2.0])  # e.g. a page too large
+
+
+@pytest.mark.parametrize("status,sent", [(403, 1), (429, 1), (200, 2)])
+def test_a_refusal_whose_body_never_arrives_is_still_a_refusal(monkeypatch, status, sent):
+    class Stalled(io.BytesIO):
+        headers = {}
+
+        def read(self, *args):
+            raise TimeoutError("timed out")
+
+    asked = []
+
+    class Opener:
+        def open(self, request, timeout):
+            asked.append(request.full_url)
+            response = Stalled()
+            response.status = 404 if request.full_url.endswith("/robots.txt") else status
+            return response
+
+    monkeypatch.setattr("househunter.http._OPENER", Opener())
+    c = PoliteClient(delay_seconds=2, max_requests_per_host=9, sleep=lambda s: None)
+    with pytest.raises(Unanswered if status == 200 else Blocked):
+        c.get("https://site.test/a")
+    assert len(asked) == 1 + sent  # robots.txt and the page
+    assert bool(c.blocked_hosts()) == (status != 200)
 
 
 def test_collector_can_report_its_own_block():
