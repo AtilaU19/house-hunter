@@ -62,6 +62,7 @@ _KIND_SEGMENTS = {"venda": "buy", "locacao": "rent"}
 MAX_PAGES = 60
 _REFERENCE = re.compile(r"^\$L?([0-9a-f]+)$")
 _TOTAL = re.compile(r"^\s*(\d[\d.]*)\s+\w")
+_NO_RESULTS = re.compile(r"\s*n[ãa]o encontramos\b", re.IGNORECASE)
 _FLIGHT = re.compile(r'self\.__next_f\.push\(\[1,"((?:[^"\\]|\\.)*)"\]\)', re.DOTALL)
 _ROW = re.compile(r"(?:^|\n)([0-9a-f]+):")
 _JSON_LD = re.compile(
@@ -275,12 +276,16 @@ def _last_page(html: str) -> int | None:
 
 
 def _total(row: Any) -> int | None:
-    """The count in the search title ("521 apartamentos para alugar ...")."""
+    """The count in the search title: "521 apartamentos para alugar ..." or, with
+    no result, "Não encontramos duplex para alugar ..." (0)."""
     box = _find(row, "div", "titulo-busca-ld")
     heading = _find(box, "h1") if box is not None else None
     if heading is None:
         return None
-    match = _TOTAL.match(_plain(heading))
+    title = _plain(heading)
+    if _NO_RESULTS.match(title):
+        return 0
+    match = _TOTAL.match(title)
     return count(match.group(1)) if match else None
 
 

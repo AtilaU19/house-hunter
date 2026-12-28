@@ -602,6 +602,13 @@ def title_row(total: int) -> str:
     return "31:" + json.dumps(el("div", {"className": "titulo-busca-ld", "children": [heading]}))
 
 
+def test_a_search_with_no_result_is_a_total_of_zero():
+    heading = el("h1", {"children": "Não encontramos duplex para alugar em Cidade Exemplo"})
+    box = el("div", {"className": "titulo-busca-ld", "children": [heading]})
+    page = search_html(["31:" + json.dumps(box)])
+    assert ld.parse_search_page(page) == ([], None, [], 0)
+
+
 def test_the_total_in_the_title_makes_a_run_complete():
     def pages(url):
         if url.endswith("/robots.txt"):
