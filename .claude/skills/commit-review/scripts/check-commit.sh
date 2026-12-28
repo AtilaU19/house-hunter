@@ -86,7 +86,7 @@ run "example config validates" "$PY" -m househunter --config config/example.yaml
 
 # --- forbidden paths tracked at the head -----------------------------------
 forbidden="$(git ls-tree -r --name-only "$head" | grep -E \
-  '^config/local|^data/|(^|/)\.env$|(^|/)\.env\.(local|prod|production|dev|development)$|(^|/)secrets/|service-account.*\.json$|credentials.*\.json$|\.(pem|key)$' || true)"
+  '^config/(local|backups/)|^data/|(^|/)\.env$|(^|/)\.env\.(local|prod|production|dev|development)$|(^|/)secrets/|service-account.*\.json$|credentials.*\.json$|\.(pem|key)$' || true)"
 if [[ -z "$forbidden" ]]; then pass "no forbidden paths tracked"
 else fail "forbidden paths tracked:"; sed 's/^/      /' <<<"$forbidden"; fi
 

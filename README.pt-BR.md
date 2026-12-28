@@ -44,6 +44,17 @@ Requer Python 3.10 ou mais novo.
 ```bash
 python -m venv .venv
 .venv/bin/pip install -e ".[dev]"
+.venv/bin/house-hunter app    # abre o Caçador de Casas no seu navegador
+```
+
+A página pergunta os seus critérios, pesquisa os sites e mostra os imóveis em lista
+e no mapa; veja [A página no navegador](#a-página-no-navegador).
+
+### No terminal
+
+Tudo o que a página faz também é um comando:
+
+```bash
 .venv/bin/house-hunter init   # pergunta os seus critérios e grava config/local.yaml
 .venv/bin/house-hunter all    # roda todas as etapas, dos sites até o arquivo .xlsx
 ```
@@ -87,6 +98,34 @@ e, se configurado, numa planilha do Google; `house-hunter all` roda todas as
 etapas em ordem (localiza os anúncios antes de lê-los, para que as páginas
 lidas sejam as dos mais promissores). `house-hunter status` mostra quantos imóveis
 estão ativos ou saíram do ar e as últimas rodadas de coleta.
+
+## A página no navegador
+
+`house-hunter app`, rodado na pasta do Caçador de Casas, abre uma página com duas
+partes:
+
+- **Critérios**: todas as perguntas da busca, de aluguel ou de compra: preço,
+  tamanho, locais que importam para você (marcados no mapa), faixas de bairros, mapas
+  de enchente e suas distâncias, pontos e sites. Ela cria buscas e edita as que estão
+  em `config/local*.yaml`, os mesmos arquivos que o terminal usa. Um arquivo existente
+  é copiado para `config/backups/` antes de cada mudança.
+- **Imóveis**: os que passam, em lista e no mapa, com o motivo de cada nota, o que
+  ainda falta confirmar, os mapas de enchente desenhados sobre a cidade e o link de
+  cada anúncio. Os reprovados também podem ser mostrados, cada um com o motivo. A
+  planilha pode ser baixada ali.
+
+**Buscar nos sites** roda todas as etapas e pode levar de alguns minutos a mais de
+uma hora, porque cada site é consultado uma página por vez, com pausa. **Refazer o
+resultado** só aplica os critérios aos anúncios já guardados. Uma rodada acontece por
+vez, a página mostra o andamento e ela pode ser parada. Fechar o programa (Ctrl+C no
+terminal) também para a rodada.
+
+A página é servida pelo seu próprio computador, só para ele, e não tem conta: o
+endereço mostrado no terminal leva uma chave que muda cada vez que o programa abre,
+então não o compartilhe. Os seus critérios e resultados ficam na sua pasta, a não
+ser que você informe uma planilha do Google para também recebê-los. O fundo
+do mapa vem do OpenStreetMap, que por isso vê quais áreas você olha. `--port` escolhe
+a porta e `--no-browser` só mostra o endereço.
 
 ## Coletores
 
@@ -388,6 +427,7 @@ do unpkg (conferido pelo hash publicado) e o fundo do mapa do OpenStreetMap.
 | 11 | Linha direta de transporte de cada imóvel até os locais que você escolher ✅ |
 | 12 | `house-hunter init`: perguntas no terminal que gravam o arquivo da busca ✅ |
 | 13 | `house-hunter region`: o arquivo de região de qualquer cidade do Brasil, com dados do IBGE ✅ |
+| 14 | `house-hunter app`: critérios, rodadas, resultado e mapa numa página do navegador ✅ |
 
 As limitações conhecidas, guardadas para correção posterior, estão em
 [docs/known-limitations.pt-BR.md](docs/known-limitations.pt-BR.md).
@@ -413,7 +453,9 @@ guardados neste repositório:
   `house-hunter region` grava: IBGE (<https://www.ibge.gov.br>), arquivos que o
   próprio instituto declara públicos.
 - Dados de mapa © colaboradores do OpenStreetMap, ODbL (fundo do mapa);
-  biblioteca de mapa Leaflet (BSD-2-Clause).
+  biblioteca de mapa Leaflet 1.9.4 (BSD-2-Clause), incluída sem alterações para a
+  página do `house-hunter app`, com a sua
+  [licença](src/househunter/templates/leaflet-LICENSE.txt).
 
 Não há geocodificação: a maioria dos sites informa coordenadas, e o serviço
 público Nominatim proíbe busca automatizada no robots.txt. Um anúncio sem

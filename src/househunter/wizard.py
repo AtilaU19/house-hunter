@@ -692,14 +692,20 @@ _SHEET_URL = re.compile(r"/spreadsheets/d/([A-Za-z0-9_-]+)")
 _SHEET_ID = re.compile(r"[A-Za-z0-9_-]{20,}")
 
 
-def _parse_sheet(raw: str) -> str:
+def parse_sheet(raw: str) -> str | None:
+    """The id of a Google spreadsheet, from its link or the id itself."""
     text = raw.strip()
     found = _SHEET_URL.search(text)
     if found:
         return found.group(1)
-    if _SHEET_ID.fullmatch(text):
-        return text
-    raise _Invalid("err_sheet")
+    return text if _SHEET_ID.fullmatch(text) else None
+
+
+def _parse_sheet(raw: str) -> str:
+    sheet = parse_sheet(raw)
+    if sheet is None:
+        raise _Invalid("err_sheet")
+    return sheet
 
 
 def _show(value: Any) -> str:
@@ -1239,12 +1245,12 @@ def _collect(r: _Reader, regions: list[Region], language: str, target: Path) -> 
     return doc
 
 
-def _tidy(value: Any) -> Any:
+def tidy(value: Any) -> Any:
     """Whole numbers without ".0", so the file reads as a person would write it."""
     if isinstance(value, dict):
-        return {k: _tidy(v) for k, v in value.items()}
+        return {k: tidy(v) for k, v in value.items()}
     if isinstance(value, list):
-        return [_tidy(v) for v in value]
+        return [tidy(v) for v in value]
     if isinstance(value, float) and value.is_integer():
         return int(value)
     return value
@@ -1253,7 +1259,7 @@ def _tidy(value: Any) -> Any:
 def _write(target: Path, doc: dict[str, Any], regions_dir: Path, texts: dict[str, str]) -> Path:
     """Write to a temporary file next to the target, check it with the real loader,
     then rename it. A file that fails the check is deleted and nothing is kept."""
-    text = texts["header"] + yaml.safe_dump(_tidy(doc), allow_unicode=True, sort_keys=False)
+    text = texts["header"] + yaml.safe_dump(tidy(doc), allow_unicode=True, sort_keys=False)
     fd, tmp_name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
     tmp = Path(tmp_name)
     try:

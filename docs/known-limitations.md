@@ -276,6 +276,33 @@ language or the places.
 from OpenStreetMap (under its tile usage policy, fine for a person's map).
 Properties without coordinates are not on the map, only in the sheet.
 
+## Page in the browser (`src/househunter/app.py`, `searchform.py`, `templates/app.*`)
+
+**L67. Saving a search from the page drops the comments of its file.** The file is
+written again from its values. Keys the form does not show are kept, and the previous
+version, comments included, is copied to `config/backups/`, which is never cleaned. The tier of every
+neighborhood no other tier names is written last, the only place where the others count.
+*Fix:* a YAML library that keeps comments, one more dependency.
+
+**L68. The form does not show every key.** Pauses, cache, `dedup`, how often pages
+are read again, the rules of comparable sales and the output's file, tab and language
+are changed in the file. They keep their value when the page saves.
+*Fix:* add them to the form as people ask for them.
+
+**L69. Messages of the steps are in English.** The name and progress of each step
+are translated, but the text under "Show messages" is what the commands print.
+*Fix:* message keys instead of sentences in every step.
+
+**L70. Stopping a run drops the site being collected.** What each earlier step
+finished stays, but the listings of the site in progress are not recorded, so that
+none is marked offline by mistake. A run also lives with the program: closing it
+stops the run.
+*Fix:* record a stopped collection as partial.
+
+**L71. The flood maps are drawn simplified.** Patches smaller than 2,500 m² are left
+out and outlines may be off by about 12 m on the screen. The distances use the full
+map.
+
 ## Leindecker (`src/househunter/collectors/leindecker.py`)
 
 **L47. Leindecker listings have no coordinates.** Neither the search cards nor

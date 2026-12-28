@@ -292,6 +292,35 @@ Gere e cole de novo depois de mudar a aba, o idioma ou os locais.
 fundo do OpenStreetMap (dentro da política de uso dos tiles, adequada ao mapa de
 uma pessoa). Imóveis sem coordenadas não aparecem no mapa, só na planilha.
 
+## Página no navegador (`src/househunter/app.py`, `searchform.py`, `templates/app.*`)
+
+**L67. Salvar uma busca pela página apaga os comentários do arquivo.** O arquivo é
+escrito de novo a partir dos valores. As chaves que o formulário não mostra são
+mantidas, e a versão anterior, com os comentários, é copiada para `config/backups/`,
+que nunca é limpa. A faixa de todos os bairros que nenhuma outra cita é
+escrita por último, o único lugar em que as outras valem.
+*Correção:* uma biblioteca de YAML que mantenha comentários, mais uma dependência.
+
+**L68. O formulário não mostra todas as chaves.** Pausas, cache, `dedup`, de quanto em
+quanto tempo as páginas são relidas, as regras das vendas comparáveis e o arquivo, a
+aba e o idioma da saída são mudados no arquivo. Elas mantêm o valor quando a página
+salva.
+*Correção:* acrescentá-las ao formulário conforme as pessoas pedirem.
+
+**L69. As mensagens das etapas são em inglês.** O nome e o andamento de cada etapa são
+traduzidos, mas o texto em "Ver mensagens" é o que os comandos escrevem.
+*Correção:* chaves de mensagem no lugar de frases em todas as etapas.
+
+**L70. Parar uma rodada descarta o site que está sendo coletado.** O que as etapas
+anteriores terminaram fica, mas os anúncios do site em andamento não são gravados,
+para nenhum ser marcado como fora do ar por engano. A rodada também depende do
+programa: fechá-lo a interrompe.
+*Correção:* gravar uma coleta interrompida como parcial.
+
+**L71. Os mapas de enchente são desenhados simplificados.** Manchas menores que
+2.500 m² ficam de fora e o contorno pode ter um erro de cerca de 12 m na tela. As
+distâncias usam o mapa completo.
+
 ## Leindecker (`src/househunter/collectors/leindecker.py`)
 
 **L47. Os anúncios da Leindecker não têm coordenadas.** Nem os cartões da busca

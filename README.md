@@ -42,6 +42,17 @@ Requires Python 3.10 or newer.
 ```bash
 python -m venv .venv
 .venv/bin/pip install -e ".[dev]"
+.venv/bin/house-hunter app --language en    # opens House Hunter in your browser
+```
+
+The page asks for your criteria, searches the sites and shows the homes in a list
+and on a map; see [The page in your browser](#the-page-in-your-browser).
+
+### In the terminal
+
+Everything the page does is also a command:
+
+```bash
 .venv/bin/house-hunter init --language en   # asks for your criteria, writes config/local.yaml
 .venv/bin/house-hunter all                  # runs every step, from the sites to the .xlsx file
 ```
@@ -88,6 +99,33 @@ order (it locates the listings before reading them, so that the pages read are
 those of the most promising ones).
 `house-hunter status` shows how many listings are
 active or gone and the latest collection runs.
+
+## The page in your browser
+
+`house-hunter app`, run from the House Hunter folder, opens a page with two parts:
+
+- **Criteria**: every question of the search, for rent or purchase: price, size,
+  places that matter to you (marked on a map), neighborhood tiers, flood maps and
+  their distances, points and sites. It creates searches and edits the ones in
+  `config/local*.yaml`, the same files the terminal uses. An existing file is copied
+  to `config/backups/` before each change.
+- **Homes**: the homes that pass, in a list and on a map, with the reason for each
+  score, what is still to confirm, the flood maps drawn over the city and the link of
+  each listing. The rejected ones can be shown too, each with its reason. The
+  spreadsheet can be downloaded there.
+
+**Search the sites** runs every step and can take from minutes to more than an
+hour, since each site is asked for one page at a time, with a pause. **Redo the
+results** only applies the criteria to the listings already stored. One run goes at a
+time, the page shows how far it is, and it can be stopped. Closing the program
+(Ctrl+C in the terminal) stops the run too.
+
+The page is served by your own computer, only to your own computer, and has no
+account: the address printed in the terminal carries a key that changes every time
+the program opens, so do not share it. Your criteria and results stay in your
+folder, unless you fill in a Google Sheet to receive them too. The background of the map comes from OpenStreetMap, which therefore sees which
+areas you look at. `--port` chooses the port and `--no-browser` only prints the
+address.
 
 ## Collectors
 
@@ -385,6 +423,7 @@ from OpenStreetMap.
 | 11 | Direct transit line from each property to the places you choose ✅ |
 | 12 | `house-hunter init`: terminal questions that write the search file ✅ |
 | 13 | `house-hunter region`: the region file of any Brazilian city, from IBGE data ✅ |
+| 14 | `house-hunter app`: criteria, runs, results and map in a page of your browser ✅ |
 
 Known limitations, kept for later fixes, are listed in
 [docs/known-limitations.md](docs/known-limitations.md).
@@ -410,7 +449,8 @@ stored in this repository:
   `house-hunter region` writes: IBGE (<https://www.ibge.gov.br>), files it
   declares public.
 - Map data © OpenStreetMap contributors, ODbL (map tiles); map library
-  Leaflet (BSD-2-Clause).
+  Leaflet 1.9.4 (BSD-2-Clause), included unchanged for the page of
+  `house-hunter app`, with its [license](src/househunter/templates/leaflet-LICENSE.txt).
 
 There is no geocoding: most sites state coordinates, and the public Nominatim
 service disallows automated search in its robots.txt. A listing without

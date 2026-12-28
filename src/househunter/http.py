@@ -48,6 +48,9 @@ if TYPE_CHECKING:
 PROJECT_URL = "https://github.com/AtilaU19/house-hunter"
 ROBOTS_TOKEN = "HouseHunter"
 log = logging.getLogger(__name__)
+# Set by the browser page (househunter.app): one "~ host count" line per request, so
+# that a collection of an hour shows it is moving.
+PROGRESS_ENV = "HOUSE_HUNTER_PROGRESS"
 
 DEFAULT_TIMEOUT = 30.0
 DEFAULT_MAX_BYTES = 10 * 1024 * 1024
@@ -302,6 +305,7 @@ class PoliteClient:
     max_redirects: int = 5
     max_resumes: int = 40  # of one download
     max_crawl_delay: float = MAX_CRAWL_DELAY_SECONDS
+    on_request: Callable[[str, int], None] | None = None  # host, requests so far
     _hosts: dict[str, _HostState] = field(default_factory=dict, init=False, repr=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
 
@@ -500,6 +504,8 @@ class PoliteClient:
             raise BudgetExhausted(f"{host}: request cap of {self.max_requests_per_host} reached")
         self._wait(state)
         state.requests += 1
+        if self.on_request is not None:
+            self.on_request(host, state.requests)
         headers = {"User-Agent": self.user_agent, "Accept-Language": "pt-BR,pt;q=0.9,en;q=0.5"}
         headers.update(extra or {})
         try:
@@ -637,6 +643,10 @@ class PoliteClient:
             os.replace(tmp, path)
 
 
+def _print_request(host: str, count: int) -> None:
+    print(f"~ {host} {count}", flush=True)
+
+
 def client_from_config(cfg: Config, **overrides) -> PoliteClient:  # noqa: ANN003
     """A client using the configuration's politeness settings and cache folder."""
     options = dict(
@@ -645,6 +655,7 @@ def client_from_config(cfg: Config, **overrides) -> PoliteClient:  # noqa: ANN00
         cache_dir=cfg.data_dir / "cache" / "http",
         cache_max_age=timedelta(hours=cfg.http.cache_hours),
         contact=cfg.http.contact,
+        on_request=_print_request if os.environ.get(PROGRESS_ENV) else None,
     )
     options.update(overrides)
     return PoliteClient(**options)

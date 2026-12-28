@@ -2,10 +2,13 @@ from __future__ import annotations
 
 import io
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 
+from househunter.config import load_config
 from househunter.http import (
+    PROGRESS_ENV,
     Blocked,
     BudgetExhausted,
     Disallowed,
@@ -13,6 +16,7 @@ from househunter.http import (
     PoliteClient,
     RawResponse,
     Unanswered,
+    client_from_config,
     looks_blocked,
 )
 
@@ -734,3 +738,19 @@ def test_a_redirect_while_resuming_is_refused(tmp_path, monkeypatch):
     with pytest.raises(FetchError, match="moved during the download"):
         c.download("https://a.org/f", tmp_path / "f")
     assert len(server.asked) == 2 and not list(tmp_path.iterdir())
+
+
+def test_each_request_is_announced_with_the_count_of_its_site():
+    web = FakeWeb({"https://a.org/robots.txt": ROBOTS_OK, "https://a.org/1": b"x"})
+    seen = []
+    client(web, on_request=lambda host, count: seen.append((host, count))).get("https://a.org/1")
+    assert seen == [("a.org", 1), ("a.org", 2)]  # robots.txt and the page
+
+
+def test_progress_lines_are_printed_only_when_asked(monkeypatch, capsys):
+    cfg = load_config(Path(__file__).resolve().parents[1] / "config" / "example.yaml")
+    monkeypatch.delenv(PROGRESS_ENV, raising=False)
+    assert client_from_config(cfg).on_request is None
+    monkeypatch.setenv(PROGRESS_ENV, "1")
+    client_from_config(cfg).on_request("a.org", 7)
+    assert capsys.readouterr().out == "~ a.org 7\n"

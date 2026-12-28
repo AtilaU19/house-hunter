@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import os
 import shutil
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -130,7 +130,7 @@ def column_names(language: str) -> dict[str, str]:
     return {cid: (en if language == "en" else pt) for cid, en, pt in COLUMNS}
 
 
-def _label(text: str, language: str) -> str:
+def label(text: str, language: str) -> str:
     if language != "pt-BR":
         return text
     if text in _PT_LABELS:
@@ -161,7 +161,7 @@ def _value(value: Any, language: str, digits: int = 2) -> Any:
     return value
 
 
-def _line(line: dict[str, Any] | None, language: str) -> str:
+def line_text(line: dict[str, Any] | None, language: str) -> str:
     """ "T7, ~32 min (240 m to Stop A)": estimates, as the README says."""
     pt = language == "pt-BR"
     if line is None:
@@ -174,7 +174,7 @@ def _whole(value: float | None) -> int | None:
     return None if value is None else round(value)
 
 
-def _address(listing: Listing) -> str | None:
+def address(listing: Listing) -> str | None:
     parts = [p for p in (listing.street, listing.number) if p]
     return ", ".join(parts) or None
 
@@ -187,11 +187,20 @@ def _furnished(value: str | None, language: str) -> Any:
     return {"yes": "Yes", "semi": "Semi-furnished", "no": "No"}.get(value, value)
 
 
-def build_rows(cfg: Config, store: StateStore) -> list[dict[str, Any]]:
-    """The managed cells of each property in the last score run, keyed by
-    column id (see COLUMNS), values ready for the sheet."""
-    lang = cfg.output.language
-    rows = []
+@dataclass(frozen=True)
+class Property:
+    """One property of the last score run with everything known about it."""
+
+    entry: dict[str, Any]  # as stored by the score step (StateStore.results)
+    listing: Listing  # its best listing, completed with the listing's page
+    features: dict[str, Any]
+    neighborhood: str | None  # official
+    flood: dict[str, float | None]  # by map; None: farther than measured
+    others: tuple[Listing, ...]  # the other listings of the same property
+
+
+def properties(cfg: Config, store: StateStore) -> Iterator[Property]:
+    """Every property of the last score run, in ranking order."""
     for entry in store.results():
         key = entry["key"]
         listing = store.get(key)
@@ -200,13 +209,39 @@ def build_rows(cfg: Config, store: StateStore) -> list[dict[str, Any]]:
         details = store.details(key)
         here = current(listing, details, cfg.region.bbox)
         features = (details or {}).get("features") or {}
-        result = entry["result"]
         location = store.location(key) or {}
         # Neighborhood and flood only when measured for the current coordinates.
         if not measured(here, location):
             location = {}
         flood = store.flood(key) if location else {}
         flood = {k: v for k, v in flood.items() if cfg.flood_enabled and k in cfg.flood_maps}
+        others = (store.get(k) for k in entry["members"] if k != key)
+        yield Property(
+            entry,
+            here,
+            features,
+            location.get("neighborhood"),
+            flood,
+            tuple(o for o in others if o is not None),
+        )
+
+
+def failures(entry: dict[str, Any], language: str) -> list[str]:
+    """Why a property does not pass, in the language of the reader."""
+    found = [label(t, language) for t in entry["result"]["failures"]]
+    if entry["capped"]:
+        found.append("limite por prédio" if language == "pt-BR" else "per-building limit")
+    return found
+
+
+def build_rows(cfg: Config, store: StateStore) -> list[dict[str, Any]]:
+    """The managed cells of each property in the last score run, keyed by
+    column id (see COLUMNS), values ready for the sheet."""
+    lang = cfg.output.language
+    rows = []
+    for item in properties(cfg, store):
+        entry, here, features, flood = item.entry, item.listing, item.features, item.flood
+        result = entry["result"]
         price = here.rent if cfg.mode == "rent" else here.sale_price
         flood_text = (
             "; ".join(
@@ -220,18 +255,17 @@ def build_rows(cfg: Config, store: StateStore) -> list[dict[str, Any]]:
             for name, km in result.get("access_km", {}).items()
         )
         transit_text = "; ".join(
-            f"{name}: {_line(line, lang)}" for name, line in result.get("transit", {}).items()
+            f"{name}: {line_text(line, lang)}" for name, line in result.get("transit", {}).items()
         )
-        others = [store.get(k) for k in entry["members"] if k != key]
         values: dict[str, Any] = {
             "id": entry["group_id"],
             "position": entry["position"],
             "score": result["score"],
             "passes": result["passes"] and not entry["capped"],
             "tier": result["tier"],
-            "neighborhood": location.get("neighborhood"),
+            "neighborhood": item.neighborhood,
             "neighborhood_listing": (here.neighborhood or "").strip() or None,
-            "address": _address(here),
+            "address": address(here),
             "price": price,
             "condo_fee": here.condo_fee,
             "property_tax": here.property_tax,
@@ -252,16 +286,10 @@ def build_rows(cfg: Config, store: StateStore) -> list[dict[str, Any]]:
             "flood": flood_text,
             "access": access_text or None,
             "transit": transit_text or None,
-            "to_confirm": "; ".join(_label(t, lang) for t in result["to_confirm"]) or "",
-            "failures": "; ".join(_label(t, lang) for t in result["failures"])
-            + (
-                ("; " if result["failures"] else "")
-                + ("limite por prédio" if lang == "pt-BR" else "per-building limit")
-                if entry["capped"]
-                else ""
-            ),
+            "to_confirm": "; ".join(label(t, lang) for t in result["to_confirm"]) or "",
+            "failures": "; ".join(failures(entry, lang)),
             "link": here.url,
-            "other_links": " ".join(o.url for o in others if o is not None) or "",
+            "other_links": " ".join(o.url for o in item.others),
             "listing_status": ACTIVE[lang],
             # The coordinates used for the neighborhood and flood (for the map).
             "lat": here.lat,

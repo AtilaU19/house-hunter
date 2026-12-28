@@ -12,6 +12,7 @@ import sys
 from pathlib import Path
 
 from househunter import __version__
+from househunter.app import DEFAULT_PORT, run_app
 from househunter.cities import REQUESTS_PER_SITE, find_sources
 from househunter.collect import run_collection
 from househunter.config import Config, ConfigError, load_config
@@ -95,6 +96,16 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"search configuration file (default: {DEFAULT_CONFIG})",
     )
     sub = parser.add_subparsers(dest="command", required=True, metavar="command")
+    page = sub.add_parser(
+        "app",
+        help="open House Hunter in your browser: criteria, runs, results and map in one page "
+        "(only this computer can reach it)",
+    )
+    page.add_argument("--language", choices=sorted(TEXTS), default="pt-BR", help="default: pt-BR")
+    page.add_argument("--port", type=int, help=f"default: {DEFAULT_PORT}, or a free one")
+    page.add_argument(
+        "--no-browser", action="store_true", help="only print the address, do not open it"
+    )
     init = sub.add_parser(
         "init",
         help="ask the search's questions and write the configuration file (never overwrites)",
@@ -172,6 +183,21 @@ def main(argv: list[str] | None = None) -> int:
             run_wizard(args.config, args.config.parent / "regions", language=args.language)
         except (WizardError, OSError) as exc:
             print(exc, file=sys.stderr)
+            return 1
+        return 0
+    if args.command == "app":
+        folder = args.config.parent
+        if not (folder / "regions").is_dir():
+            print(
+                f"{folder}/regions not found: run it from the House Hunter folder.", file=sys.stderr
+            )
+            return 1
+        try:
+            run_app(
+                folder, language=args.language, port=args.port, open_browser=not args.no_browser
+            )
+        except (OSError, OverflowError) as exc:
+            print(f"Cannot open the page: {exc}", file=sys.stderr)
             return 1
         return 0
     if args.command == "region":
