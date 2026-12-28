@@ -516,6 +516,7 @@ def run_import(
     own_store = store is None
     store = store or StateStore(cfg.data_dir / "state.sqlite")
     try:
+        store.claim_mode(cfg.mode)
         runs: dict[str, int] = {}
         for _, listing, description in pages:
             if listing.source not in runs:

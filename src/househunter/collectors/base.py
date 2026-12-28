@@ -23,6 +23,24 @@ class CollectorError(Exception):
     """The site answered, but not in the shape the collector understands."""
 
 
+def _listed_neighborhoods(cfg: Config) -> tuple[str, ...]:
+    """Every tier's neighborhood names, in order and without repeats, when the
+    configuration limits the search to them and every tier names some. A tier
+    given by a place (no names) means the whole city is searched: ()."""
+    if not getattr(cfg, "only_listed_neighborhoods", False):
+        return ()
+    tiers = cfg.tiers
+    if not tiers or not all(tier.neighborhoods for tier in tiers):
+        return ()
+    return tuple(dict.fromkeys(name for tier in tiers for name in tier.neighborhoods))
+
+
+def slug(name: str) -> str:
+    """A name as a URL word: "Mont'Serrat" -> "mont-serrat". Accents are removed,
+    letters are lower case and every run of other characters is one hyphen."""
+    return re.sub(r"[^a-z0-9]+", "-", _fold(name).lower()).strip("-")
+
+
 # Set in a listing's extra when its site says the map point is approximate
 # (the area, not the building): such a point is never used.
 APPROXIMATE_KEY = "approximate_location"
@@ -37,6 +55,9 @@ class Search:
     min_bedrooms: int
     property_types: tuple[str, ...]
     settings: dict[str, str]  # region values for this site (source_settings)
+    # Names the user limits the search to (empty: the whole city). A site that
+    # can search by neighborhood runs one search per name.
+    neighborhoods: tuple[str, ...] = ()
 
     @classmethod
     def from_config(cls, cfg: Config, source: str) -> Search:
@@ -54,6 +75,7 @@ class Search:
             min_bedrooms=f.min_bedrooms,
             property_types=f.property_types,
             settings=dict(cfg.region.source_settings.get(source, {})),
+            neighborhoods=_listed_neighborhoods(cfg),
         )
 
     def setting(self, key: str) -> str:
@@ -61,6 +83,14 @@ class Search:
         if not value:
             raise CollectorError(f"the region file has no source_settings value '{key}'")
         return value
+
+
+def search_places(search: Search) -> tuple[str | None, ...]:
+    """One search per neighborhood the search is limited to, else the single
+    search of the whole location (None)."""
+    if not search.neighborhoods:
+        return (None,)
+    return tuple(dict.fromkeys(search.neighborhoods))
 
 
 @dataclass

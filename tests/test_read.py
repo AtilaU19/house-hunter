@@ -71,7 +71,7 @@ def test_schema_1_database_is_upgraded_in_place(tmp_path):
     with StateStore(path, now=Clock()) as store:
         seed(store, ad())
     db = sqlite3.connect(path)
-    for table in ("details", "groups", "locations", "flood", "results"):  # added after schema 1
+    for table in ("details", "groups", "locations", "flood", "results", "price_references"):
         db.execute(f"DROP TABLE {table}")
     db.execute("UPDATE meta SET value = '1' WHERE key = 'schema_version'")
     db.commit()
@@ -610,3 +610,12 @@ def test_within_region_and_current_drop_a_default_point():
     south, west, north, east = bbox
     assert within_region(ad(lat=south, lon=west), bbox).lat == south
     assert within_region(ad(lat=-51.2, lon=-30.03), bbox).lat is None
+
+
+def test_a_page_never_adds_the_other_kind_of_price():
+    sale = Listing(source="x", source_id="1", url="https://example.org/1", sale_price=400000.0)
+    page = Listing(source="x", source_id="1", url="https://example.org/1", rent=400000.0)
+    merged = current(sale, {"page_listing": page, "removed": False}, BBOX)
+    assert merged.rent is None and merged.sale_price == 400000.0
+    merged = current(page, {"page_listing": sale, "removed": False}, BBOX)
+    assert merged.sale_price is None and merged.rent == 400000.0

@@ -209,3 +209,79 @@ def test_schema_is_created_in_one_transaction(tmp_path):
     assert st._SCHEMA.lstrip().startswith("BEGIN;")
     assert st._SCHEMA.rstrip().endswith("COMMIT;")
     assert "schema_version" in st._SCHEMA
+
+
+# --- search mode and price references (schema 6) ----------------------------------
+
+
+def test_a_database_holds_one_search_mode(tmp_path):
+    with StateStore(tmp_path / "s.sqlite", now=Clock()) as store:
+        store.claim_mode("buy")
+        store.claim_mode("buy")  # the same mode again is fine
+        with pytest.raises(StateError) as exc:
+            store.claim_mode("rent")
+    assert str(exc.value) == (
+        "this data_dir holds a buy search; use another data_dir for a rent search"
+    )
+
+
+def test_an_existing_database_without_the_key_belongs_to_its_listings(tmp_path):
+    path = tmp_path / "s.sqlite"
+    with StateStore(path, now=Clock()) as store:
+        run(store, ad("1", rent=1500))
+    with StateStore(path, now=Clock()) as store:
+        assert store.get("example:1").rent is not None
+        with pytest.raises(StateError, match="holds a rent search"):
+            store.claim_mode("buy")
+        store.claim_mode("rent")
+    db = sqlite3.connect(path)
+    (value,) = db.execute("SELECT value FROM meta WHERE key = 'search_mode'").fetchone()
+    db.close()
+    assert value == "rent"
+
+
+def test_schema_5_database_is_upgraded_and_keeps_its_data(tmp_path):
+    path = tmp_path / "s.sqlite"
+    with StateStore(path, now=Clock()) as store:
+        run(store, ad("1", rent=1500))
+    db = sqlite3.connect(path)
+    db.execute("DROP TABLE price_references")
+    db.execute("UPDATE meta SET value = '5' WHERE key = 'schema_version'")
+    db.commit()
+    db.close()
+    with StateStore(path, now=Clock()) as store:
+        assert store.get("example:1").rent == 1500  # data kept
+        store.replace_price_references(
+            [
+                {
+                    "neighborhood_key": "bomfim",
+                    "name": "Bom Fim",
+                    "price_per_m2": 8000.0,
+                    "samples": 5,
+                    "low": 7000.0,
+                    "high": 9000.0,
+                }
+            ]
+        )
+    db = sqlite3.connect(path)
+    (version,) = db.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
+    db.close()
+    assert version == "6"
+
+
+def test_price_references_are_replaced_as_a_whole(tmp_path):
+    row = lambda key, price: {  # noqa: E731
+        "neighborhood_key": key,
+        "name": key.title(),
+        "price_per_m2": price,
+        "samples": 5,
+        "low": price - 500,
+        "high": price + 500,
+    }
+    with StateStore(tmp_path / "s.sqlite", now=Clock()) as store:
+        store.replace_price_references([row("bomfim", 8000.0), row("auxiliadora", 7000.0)])
+        store.replace_price_references([row("bomfim", 8200.0)])
+        refs = store.price_references()
+    assert list(refs) == ["bomfim"]
+    assert refs["bomfim"]["price_per_m2"] == 8200.0
+    assert refs["bomfim"]["computed_at"]

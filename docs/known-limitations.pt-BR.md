@@ -59,9 +59,15 @@ caminho absoluto em todo comando (`status` já mostra).
 
 ## Coletores (`src/househunter/collectors/`)
 
-**L16. Só buscas de aluguel.** As URLs de busca de compra não foram conferidas;
-uma busca `buy` termina como rodada parcial com esse motivo, em vez de chutar.
-*Correção:* conferir as páginas de busca de compra de cada site e acrescentá-las.
+**L16. A compra é coletada de dois sites.** Auxiliadora e Leindecker. A busca de
+compra da Guarida não foi conferida e o endereço de compra da Máffer respondeu
+"não encontrado" em 28/12/2026; nesses, uma busca `buy` termina como rodada parcial com esse motivo, em vez de chutar.
+*Correção:* conferir as páginas de compra da Guarida e acrescentar sites que
+vendem.
+
+**L59. O IPTU de uma venda na Auxiliadora fica a confirmar.** O site o imprime
+sem dizer se é mensal ou anual; ele é guardado como informado no `extra` do
+anúncio e não é mostrado nem contado.
 
 **L17. A Guarida divide por reais inteiros.** Quando mais de 15 anúncios têm o
 mesmo preço, a busca é lida de novo ordenada pela menor e pela maior área, o
@@ -97,7 +103,7 @@ parte e fora desse total não é conhecido.
 
 **L58. Uma busca mais estreita marca anúncios como fora do ar.** Uma rodada
 completa marca como fora do ar todo anúncio do site que ela não viu. Depois de
-reduzir o orçamento ou os tipos de imóvel na configuração, anúncios que continuam
+reduzir o orçamento, os tipos de imóvel ou os bairros listados na configuração, anúncios que continuam
 no ar mas ficaram fora da nova busca também são marcados, e voltam quando a
 busca é ampliada.
 
@@ -134,7 +140,7 @@ outras palavras. Os textos ficam no estado local, que o git ignora.
 
 **L27. Os limiares estão no código.** Mesmo prédio: mesmo endereço, ou 40 m
 (15 m quando os dois endereços são informados e diferem); mesma unidade: área a
-até 3 m² ou 5 %, aluguel a até 15 %, similaridade de texto 0,6 (0,85 no mesmo
+até 3 m² ou 5 %, preço a até 15 %, similaridade de texto 0,6 (0,85 no mesmo
 site). São ajuste fino, não critério de busca, por isso não estão na
 configuração.
 
@@ -181,7 +187,7 @@ registrado como "mais de 20 km". As camadas são estimativas (veja o README).
 
 **L34. As camadas são baixadas uma vez e nunca atualizadas.** O GeoPackage da
 enchente tem cerca de 220 MB. Para atualizar uma camada, apague o arquivo dela
-em `data_dir/layers`. Uma conexão que cai é retomada na mesma execução (se o
+na pasta de camadas. Uma conexão que cai é retomada na mesma execução (se o
 servidor não informa a versão do arquivo, só o tamanho é comparado); uma
 execução que termina antes de o arquivo estar completo o recomeça.
 
@@ -197,10 +203,27 @@ que o robots.txt dele proíbe.
 *Correção:* ler os arquivos de horários publicados (downloads permitidos) e
 calcular linhas diretas dentro de `max_walk_to_stop_m`.
 
-**L37. A referência de preço vem dos próprios anúncios**, não de negócios
-reais: a mediana do preço pedido por m² no mesmo bairro oficial, com pelo menos
-5 anúncios (incluindo o que está sendo avaliado). Os registros de ITBI da
-prefeitura, usados no projeto antigo de compra, ainda não são lidos.
+**L37. No aluguel, a referência de preço vem dos próprios anúncios**, não de
+contratos reais: a mediana do preço pedido por m² no mesmo bairro oficial, com
+pelo menos 5 anúncios (incluindo o que está sendo avaliado). Uma busca de compra
+usa a mesma, a menos que `price_reference.source` seja `sales`.
+
+**L60. A referência de vendas reais é um número por bairro.** Ela não conhece o
+estado, o andar nem a rua do que foi vendido, e o valor declarado para o imposto
+pode diferir do preço pago. `price_reference` restringe as vendas por área,
+idade e data para a busca inteira, não para cada anúncio. Um anúncio sem bairro
+oficial não tem referência, então o desconto dele fica a confirmar. O arquivo da
+região fixa os tipos de construção que contam: só apartamentos em Porto Alegre,
+então uma busca de casas seria comparada com apartamentos (use
+`source: listings` nesse caso).
+
+**L62. Algumas regras da referência de vendas estão no código.** Só contam
+transmissões de pelo menos 99 % do imóvel, um preço por m² mais de 5 vezes acima
+ou abaixo da mediana do bairro é descartado, e os arquivos são baixados de novo
+depois de 30 dias.
+
+**L61. O desconto mínimo não varia com os quartos.** O filtro tem um mínimo, e
+um menor com vaga.
 
 **L38. As curvas da nota estão no código.** Os pesos são configuráveis; as
 formas não: os pontos de orçamento caem de 75 % a 100 % do orçamento, os de
@@ -260,7 +283,8 @@ aparece como rodadas parciais com o motivo (nenhum cartão e nenhum total na
 primeira página). O site não publica coordenadas, veja a L47. As páginas dele
 também se sobrepõem (a ordem muda enquanto a rodada lê: um anúncio pode
 aparecer em duas páginas e outro em nenhuma), então uma rodada pode ler menos
-anúncios que o total e ficar parcial.
+anúncios que o total e ficar parcial. Buscas limitadas a bairros (`only_listed`)
+são mais curtas e sofrem menos com isso.
 
 ## Plataforma Jetimob (`src/househunter/collectors/jetimob.py`)
 
@@ -277,7 +301,9 @@ falha, e o anúncio só sai do ar quando a busca deixa de mostrá-lo.
 
 **L52. Um ponto aproximado no mapa só é descartado depois que a página do
 anúncio é lida.** A plataforma marca isso na página do anúncio; até lá, o
-ponto do resultado de busca é usado para o bairro e a distância da enchente.
+ponto do resultado de busca é usado para o bairro e a distância da enchente. Um
+anúncio que esse ponto reprova não é lido, então um ponto aproximado pode
+escondê-lo.
 
 **L53. O campo de mobília da plataforma não é lido**, porque o significado dos
 códigos dele não está documentado; o texto do anúncio continua dizendo.

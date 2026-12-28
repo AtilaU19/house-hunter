@@ -9,9 +9,10 @@ check location, flood risk and access to the places that matter to you, score
 each property, and keep everything in a Google Sheet with an interactive map.
 
 > **Status: first version, not yet released.** Every step of the
-> [roadmap](#roadmap) exists and is tested, but the whole pipeline has not yet
-> been run end to end against the real sites. Purchase searches are not
-> collected yet. Known limitations are listed in
+> [roadmap](#roadmap) exists and is tested, and rent and purchase searches were
+> run against real sites of the example region, up to the `.xlsx` file. Writing
+> to a real Google Sheet and the map inside it are still to be checked. Known
+> limitations are listed in
 > [docs/known-limitations.md](docs/known-limitations.md).
 
 ## Design principles
@@ -47,6 +48,15 @@ cp config/example.yaml config/local.yaml   # edit it with your own criteria
 
 `config/local.yaml` and the `data/` folder are ignored by git.
 
+A search is for rent or for purchase, never both. For a purchase, start from
+the other example, which has its own data folder, and name the file in each
+command:
+
+```bash
+cp config/example-buy.yaml config/local-buy.yaml   # also ignored by git
+.venv/bin/house-hunter -c config/local-buy.yaml check-config
+```
+
 `house-hunter collect` reads the search results of every site in `sources`
 (`--source guarida` for one site) and records them in the local state.
 `house-hunter read` then reads the page of each new or outdated listing that
@@ -55,7 +65,10 @@ features from the text. `house-hunter dedup` finds which listings are the same
 property (on several sites, or twice on one) and which share a building.
 `house-hunter locate` places each listing in its official neighborhood from its
 coordinates, and `house-hunter flood` measures its distance to each flood layer
-(both download their public layers once into `data_dir/layers`).
+(both download their public layers once into the layers folder).
+`house-hunter prices` reads the city's real sales into a reference price per m²
+for each neighborhood, for purchase searches that ask for it (see
+[Purchase searches](#purchase-searches)).
 `house-hunter score` applies the filters, scores each property and ranks them.
 `house-hunter sheet` writes the ranking to the `.xlsx` file and, when configured,
 to a Google Sheet; `house-hunter all` runs every step in
@@ -66,19 +79,22 @@ active or gone and the latest collection runs.
 
 ## Collectors
 
-| Site | How it is read | Notes |
-|---|---|---|
-| Guarida | JSON data of the search page | 15 results per page and no page parameter: the price range is split until each part fits in one page |
-| Auxiliadora Predial | page data, with the schema.org JSON-LD as fallback | 22 results per page; every kind of home is read and the types are filtered later; agency and agent contacts on the page are never read |
-| Leindecker | the listing cards of the search pages (rendered page elements); the listing page's JSON-LD | one search per property type; no coordinates: neighborhood and flood stay to confirm |
-| Máffer Imóveis (Jetimob platform) | page data of the search and listing pages; the sitemap | a search shows at most 64 results, so the other rentals come from the sitemap and are filled in by the read step; any other Jetimob site is a few lines in the region file |
+| Site | Rent | Purchase | How it is read | Notes |
+|---|---|---|---|---|
+| Guarida | yes | not yet | JSON data of the search page | 15 results per page and no page parameter: the price range is split until each part fits in one page |
+| Auxiliadora Predial | yes | yes | page data, with the schema.org JSON-LD as fallback | 22 results per page; every kind of home is read and the types are filtered later; agency and agent contacts on the page are never read |
+| Leindecker | yes | yes | the listing cards of the search pages (rendered page elements); the listing page's JSON-LD | one search per property type; no coordinates: neighborhood and flood stay to confirm |
+| Máffer Imóveis (Jetimob platform) | yes | no: its purchase address answers "not found" | page data of the search and listing pages; the sitemap | a search shows at most 64 results, so the other rentals come from the sitemap and are filled in by the read step; any other Jetimob site is a few lines in the region file |
 
 Which other sites were checked, and why each one is collected or not, is in
 [docs/sources.md](docs/sources.md).
 
-All read rent searches only for now. A collector reads the search results
-(price, fees, area, rooms, address, coordinates); stage 3 will read each
-listing page. A run counts as complete only when it read as many listings as
+A site that does not support the mode of the search ends its run as partial,
+with that reason, and the others go on. With `neighborhoods.only_listed`, Auxiliadora and
+Leindecker are searched one neighborhood at a time instead of the whole city.
+
+A collector reads the search results (price, fees, area, rooms, address,
+coordinates); the read step reads each listing page. A run counts as complete only when it read as many listings as
 the site says it has; anything less (or more) is recorded as partial, with the
 reason. A fee or rent printed as 0 is kept as not informed, since sites print 0
 both for "none" and for "not filled in". Search and listing pages are never
@@ -92,12 +108,13 @@ words, elevator, floor, renovation) is one note, "listing text (not read)" or
 "listing text (empty)". Score points come only from
 stated values, weighted as the configuration says. The price reference is the
 median price per m² of the collected listings in the same official
-neighborhood (at least 5). Each property is shown once, through its listing
+neighborhood (at least 5), or the city's real sales in a purchase search that
+asks for them. Each property is shown once, through its listing
 with the best result, and at most `dedup.max_per_building` per building.
 
 Two listings are joined as one property only on positive evidence: the same
 building (same address, or coordinates a few meters apart) with the same area
-and a close rent, or the same text. A missing value never joins them, two
+and a close price, or the same text. A missing value never joins them, two
 listings with different bedrooms never join, and two units of one building on
 the same site stay apart unless their texts are copies.
 
@@ -107,6 +124,33 @@ otherwise. Bedrooms count only when the text says "dormitórios"; a dependência
 sótão or reversible room leaves the count to be confirmed.
 Chaves na Mão, QuintoAndar and Lopes are not supported: their terms of use
 forbid automated collection.
+
+## Purchase searches
+
+With `search.mode: buy` the asking price takes the place of the monthly total.
+Every filter below is optional:
+
+- `max_price`, and a higher `max_price_with_parking`.
+- `min_discount_pct`: how far the price per m² must be below the neighborhood's
+  reference, with a lower `min_discount_pct_with_parking`.
+- `max_condo_fee`, and `max_condo_fee_exception`: a fee between the two is
+  accepted with a parking space, or with a discount of at least
+  `condo_fee_exception_discount_pct`.
+
+`price_reference.source` says where the reference comes from. `listings` is the
+median asking price of the collected listings. `sales` is the median of real
+sales, from the file the region names in `sales_data` (in Porto Alegre, the
+property transfer tax records, ITBI). `months`, `min_area_m2`, `max_area_m2`
+and `max_year_built` choose which sales are comparable to what you look for,
+and a neighborhood with fewer than `min_samples` of them has no reference: the
+discount is then to confirm. `house-hunter prices` downloads the files and
+computes the references; it downloads them again after 30 days. The region file
+also says which kinds of building count (apartments, in Porto Alegre) and how
+the city spells the neighborhoods it abbreviates.
+
+Each search needs its own `data_dir`: a folder that holds rent listings refuses
+a purchase search, and the other way round. `layers_dir` lets both share the
+downloaded layers and sales files.
 
 ## Assisted import
 
@@ -135,21 +179,28 @@ of surveyed sites and which ones need this is in
 
 ## Configuration
 
-- `config/example.yaml`: a fully commented, fictitious search. Copy it to
+- `config/example.yaml`: a fully commented, fictitious rent search. Copy it to
   `config/local.yaml` and edit it.
+- `config/example-buy.yaml`: the same for a purchase. Copy it to
+  `config/local-buy.yaml`.
 - `config/regions/<region>.yaml`: public data for a region (bounding box,
-  official neighborhood boundaries, flood layers, open data, supported sites and
+  official neighborhood boundaries, flood layers, real sales, supported sites and
   how each site writes the region in its URLs, under `source_settings`). Porto
   Alegre, Brazil, is included as the example region.
 
-Configuration keys are in English, like the code.
+Configuration keys are in English, like the code. A key House Hunter does not
+know, or one that belongs to the other mode, is an error: a misspelled filter
+never passes in silence.
 
 A search sets the mode (`rent` or `buy`), the mandatory filters, the places that
 must be reachable, neighborhood priority tiers, flood distance thresholds, the
-scoring weights (adding up to 100) and the sites to collect from.
+scoring weights (adding up to 100) and the sites to collect from. By default a
+neighborhood that no tier names still passes, with fewer points; with
+`neighborhoods.only_listed: true` it fails.
 
 `data_dir` (default `data`, relative to the folder you run the command from)
-holds the local state database, `state.sqlite`, and the page cache. The
+holds the local state database, `state.sqlite`, the page cache and, unless
+`layers_dir` names another folder, the downloaded layers in `layers`. The
 database keeps every listing seen, when it was first and last seen, and each
 price observed. A listing is marked as gone only after a run of its site that
 went through to the end: a run stopped by a block or an error marks nothing,
@@ -230,6 +281,7 @@ from OpenStreetMap.
 | 7 | Google Sheets output that preserves your columns, plus `.xlsx` ✅ |
 | 8 | Interactive map inside the sheet (Apps Script + Leaflet) ✅ |
 | 9 | More collectors (Leindecker; QuintoAndar and Lopes refused by their terms) ✅ |
+| 10 | Purchase searches: collection, discount against real sales, condominium fee exception ✅ |
 
 Known limitations, kept for later fixes, are listed in
 [docs/known-limitations.md](docs/known-limitations.md).
@@ -244,13 +296,17 @@ stored in this repository:
 - Flood layers: UFRGS/IPH flood mapping v1.4, CC BY 4.0
   (<https://zenodo.org/records/14617475>): the area directly affected in May
   2024 and the hydrostatic simulation of the 5.30 m peak.
+- Real sales (property transfer tax records, ITBI), used only by purchase
+  searches with `price_reference.source: sales`: Prefeitura de Porto Alegre,
+  CC BY (<https://dadosabertos.poa.br>). The downloaded files, with each sale,
+  stay in the layers folder (ignored by git); the results use only the median
+  per neighborhood.
 - Map data © OpenStreetMap contributors, ODbL (map tiles); map library
   Leaflet (BSD-2-Clause).
 
-There is no geocoding: the listings of both sites carry coordinates, and the
-public Nominatim service disallows automated search in its robots.txt. A
-listing without coordinates gets no neighborhood and no flood distance.
-- Open data from the city of Porto Alegre (<https://dadosabertos.poa.br>).
+There is no geocoding: most sites state coordinates, and the public Nominatim
+service disallows automated search in its robots.txt. A listing without
+coordinates gets no neighborhood and no flood distance.
 
 Flood distances and transit times are estimates. Always confirm on site.
 

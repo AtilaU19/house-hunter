@@ -1,0 +1,112 @@
+# Example purchase search. Every value here is fictitious: prices, neighborhoods and
+# places are invented for the example, not advice.
+# Copy this file to config/local-buy.yaml (ignored by git) and put your own criteria there.
+#
+# Busca de compra de exemplo. Todos os valores são fictícios: preços, bairros e locais
+# foram inventados para o exemplo, não são recomendação.
+# Copie para config/local-buy.yaml (ignorado pelo git) e coloque ali os seus critérios.
+
+search:
+  name: Example purchase search
+  mode: buy             # rent | buy
+  region: porto_alegre  # file in config/regions/
+
+filters:
+  # buy: asking price. The "with parking" ceiling applies when a space is stated (optional).
+  max_price: 620000
+  max_price_with_parking: 680000
+  # Discount = 1 - (price per m² / reference per m² of the neighborhood), in percent.
+  # Below the minimum fails; a discount exactly at the minimum passes. The lower minimum
+  # applies with a parking space (it must not be higher than min_discount_pct).
+  min_discount_pct: 10
+  min_discount_pct_with_parking: 5
+  # Condo fee up to max_condo_fee always passes. Above it and up to
+  # max_condo_fee_exception, it passes with a parking space or a discount of at least
+  # condo_fee_exception_discount_pct. Above the exception it fails.
+  max_condo_fee: 850
+  max_condo_fee_exception: 1000   # must not be lower than max_condo_fee
+  condo_fee_exception_discount_pct: 15  # needs max_condo_fee_exception
+  min_bedrooms: 2
+  min_bathrooms: 1
+  min_area_m2: 65
+  min_area_m2_by_bedrooms: {3: 80}
+  property_types: [apartment]
+  require_parking: false
+
+# Places that must be reachable. Coordinates are a public landmark, approximate.
+places:
+  - name: City center (example)
+    lat: -30.0277
+    lon: -51.2276
+    max_straight_km: 2.0
+    max_walk_to_stop_m: 750
+    required: true
+
+neighborhoods:
+  # true: every tier names neighborhoods or a near_place (no catch-all tier), at least one
+  # tier names neighborhoods, and a listing outside every named neighborhood and every
+  # near_place fails "neighborhood not listed". An unknown neighborhood is to confirm.
+  only_listed: true
+  tiers:
+    - label: P1
+      neighborhoods: [Auxiliadora, Independência]
+    - label: P2
+      neighborhoods: [Menino Deus, Tristeza]
+    - label: P3
+      near_place: City center (example)
+      max_km: 2.5
+  excluded: []
+
+flood:
+  enabled: true
+  min_distance_m:
+    observed_2024: 350
+    simulation_5_3m: 150
+
+scoring:
+  # Points per criterion; must add up to 100. Discount is the reference comparison.
+  weights:
+    discount: 30
+    neighborhood: 25
+    condo_fee: 15
+    parking: 10
+    condition: 10
+    elevator_or_low_floor: 10
+
+dedup:
+  max_per_building: 2
+
+sources: [guarida, auxiliadora, leindecker, maffer]
+
+http:
+  delay_seconds: 5
+  max_requests_per_site: 200
+  contact: ""
+  cache_hours: 24
+
+# This search's own folder for its state and its ranking. Its layers are shared with
+# the rent search below (layers_dir), so the 220 MB flood file is downloaded once.
+data_dir: data/buy
+layers_dir: data/layers
+
+# buy: the reference R$/m² comes from the city's real sales (region sales_data), read
+# with these rules. Sales in the last `months`, with an area in [min, max] and built
+# in or before max_year_built; a neighborhood needs min_samples sales to get a reference.
+price_reference:
+  source: sales
+  months: 24
+  min_area_m2: 30
+  max_area_m2: 250
+  max_year_built: 2010
+  min_samples: 5
+
+read:
+  refresh_days: 30
+  max_pages_per_site: 100
+
+output:
+  google_sheet_id: null       # set it only in config/local-buy.yaml
+  credentials_env: GOOGLE_APPLICATION_CREDENTIALS
+  xlsx_path: data/buy/output.xlsx
+  tab: Compra (House Hunter)
+  language: pt-BR

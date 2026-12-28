@@ -59,9 +59,15 @@ class ScoreResult:
     monthly_total: float | None  # rent mode: rent + condo + tax + other fees, None if rent unknown
     total_complete: bool  # every part of the monthly total is stated
     access_km: dict[str, float | None] = field(default_factory=dict)  # place -> straight km
+    # R$/m² of the price the mode uses (rent or sale), the reference of the
+    # neighborhood and the discount in percent (negative: dearer). None: unknown.
+    price_per_m2: float | None = None
+    reference_per_m2: float | None = None
+    discount: float | None = None
 
 
 EARTH_RADIUS_KM = 6371.0088
+DISCOUNT_TOLERANCE = 1e-9  # a discount exactly at a minimum passes despite float error
 BUDGET_FULL_SHARE = 0.75  # monthly total at or below 75% of the budget: full points
 PRICE_FULL_SHARE = 0.8  # price per m² at or below 80% of the reference: full points
 RENT_ZERO_SHARE = 1.2  # rent per m² at or above 120% of the reference: no points
@@ -149,6 +155,78 @@ def _price_ceiling(c: Candidate, cfg: Config) -> float | None:
     return f.max_price
 
 
+def _price_per_m2(c: Candidate, cfg: Config) -> float | None:
+    """R$/m² of the price the mode uses (rent in rent mode, sale price in buy mode)."""
+    price = c.rent if cfg.mode == "rent" else c.sale_price
+    if price is None or c.area_m2 is None or c.area_m2 <= 0:
+        return None
+    return price / c.area_m2
+
+
+def _discount_pct(c: Candidate, cfg: Config) -> float | None:
+    """1 - (price per m² / reference per m²), in percent; None when unknown."""
+    unit = _price_per_m2(c, cfg)
+    ref = c.price_per_m2_reference
+    if unit is None or ref is None or ref <= 0:
+        return None
+    return (1 - unit / ref) * 100
+
+
+def _filter_discount(cfg: Config, c: Candidate, n: _Notes) -> None:
+    f = cfg.filters
+    base = f.min_discount_pct
+    if base is None:
+        return
+    discount = _discount_pct(c, cfg)
+    if discount is None:
+        n.confirm("price per m2")
+        return
+    if discount >= base - DISCOUNT_TOLERANCE:
+        return
+    # Below the minimum. With parking the lower minimum may apply.
+    low = f.min_discount_pct_with_parking
+    parking = c.parking_spaces
+    if low is None or parking == 0:
+        n.fail("discount below minimum")
+    elif parking is None:
+        if discount >= low - DISCOUNT_TOLERANCE:
+            n.confirm("discount (parking not informed)")
+        else:
+            n.fail("discount below minimum")
+    elif discount < low - DISCOUNT_TOLERANCE:
+        n.fail("discount below minimum")
+
+
+def _filter_condo(cfg: Config, c: Candidate, n: _Notes) -> None:
+    f = cfg.filters
+    limit = f.max_condo_fee
+    if limit is None:
+        return
+    if c.condo_fee is None:
+        n.confirm("condo fee")
+        return
+    if c.condo_fee <= limit:
+        return
+    exception = f.max_condo_fee_exception
+    if exception is None or c.condo_fee > exception:
+        n.fail("condo fee above limit")
+        return
+    # Above the limit but within the exception: parking or a deep enough discount.
+    parking_ok = None if c.parking_spaces is None else c.parking_spaces >= 1
+    threshold = f.condo_fee_exception_discount_pct
+    if threshold is None:
+        discount_ok: bool | None = False  # no discount can accept it
+    else:
+        discount = _discount_pct(c, cfg)
+        discount_ok = None if discount is None else discount >= threshold - DISCOUNT_TOLERANCE
+    if parking_ok or discount_ok:
+        return
+    if parking_ok is None or discount_ok is None:
+        n.confirm("condo fee (exception not confirmed)")
+    else:
+        n.fail("condo fee above limit")
+
+
 def _filter_buy(cfg: Config, c: Candidate, n: _Notes) -> None:
     f = cfg.filters
     ceiling = _price_ceiling(c, cfg)
@@ -163,12 +241,8 @@ def _filter_buy(cfg: Config, c: Candidate, n: _Notes) -> None:
                 n.confirm("price (parking not informed)")
         elif c.sale_price > ceiling:
             n.fail("price above budget")
-    limit = cfg.filters.max_condo_fee
-    if limit is not None:
-        if c.condo_fee is None:
-            n.confirm("condo fee")
-        elif c.condo_fee > limit:
-            n.fail("condo fee above limit")
+    _filter_discount(cfg, c, n)
+    _filter_condo(cfg, c, n)
 
 
 def _filter_rooms(cfg: Config, c: Candidate, n: _Notes) -> None:
@@ -192,18 +266,29 @@ def _filter_rooms(cfg: Config, c: Candidate, n: _Notes) -> None:
         n.fail("too few bathrooms")
 
 
+def _min_area_range(cfg: Config, bedrooms: int | None) -> tuple[float, float]:
+    """(smallest, largest) minimum area that can apply; 0 means no minimum. They
+    differ only when the bedrooms are unknown and the minimum depends on them."""
+    f = cfg.filters
+    base = f.min_area_m2 or 0.0
+    if bedrooms is not None:
+        required = f.min_area_m2_by_bedrooms.get(bedrooms, base)
+        return required, required
+    possible = [base]
+    possible += [v for k, v in f.min_area_m2_by_bedrooms.items() if k >= f.min_bedrooms]
+    return min(possible), max(possible)
+
+
 def _filter_size_and_type(cfg: Config, c: Candidate, n: _Notes) -> None:
     f = cfg.filters
-    required = None
-    if c.bedrooms is not None and c.bedrooms in f.min_area_m2_by_bedrooms:
-        required = f.min_area_m2_by_bedrooms[c.bedrooms]
-    else:
-        required = f.min_area_m2
-    if required is not None:
-        if c.area_m2 is None:
+    low, high = _min_area_range(cfg, c.bedrooms)
+    if high > 0:
+        if c.area_m2 is None or c.area_m2 <= 0:  # a printed 0 is not an area
             n.confirm("area")
-        elif c.area_m2 < required:
+        elif c.area_m2 < low:
             n.fail("area below minimum")
+        elif c.area_m2 < high:
+            n.confirm("area (bedrooms not informed)")
     if c.property_type is None:
         n.confirm("property type")
     elif c.property_type not in f.property_types:
@@ -215,12 +300,30 @@ def _filter_size_and_type(cfg: Config, c: Candidate, n: _Notes) -> None:
             n.fail("no parking")
 
 
+def _filter_listed(cfg: Config, c: Candidate, n: _Notes) -> None:
+    """With only_listed: the neighborhood is named by a tier, or a near-place tier holds it."""
+    if not cfg.only_listed_neighborhoods:
+        return
+    if c.neighborhood is not None:
+        named = {name_key(x) for t in cfg.tiers for x in t.neighborhoods}
+        if name_key(c.neighborhood) in named:
+            return
+    near = [_tier_condition(c, cfg, t) for t in cfg.tiers if t.near_place is not None]
+    if any(r is True for r in near):
+        return
+    if c.neighborhood is None or any(r is None for r in near):
+        n.confirm("neighborhood")
+        return
+    n.fail("neighborhood not listed")
+
+
 def _filter_location(cfg: Config, c: Candidate, n: _Notes, access_km: dict) -> None:
     if cfg.excluded_neighborhoods:
         if c.neighborhood is None:
             n.confirm("neighborhood")
         elif name_key(c.neighborhood) in {name_key(x) for x in cfg.excluded_neighborhoods}:
             n.fail("excluded neighborhood")
+    _filter_listed(cfg, c, n)
     for p in cfg.places:
         if not p.required:
             continue
@@ -404,6 +507,8 @@ def evaluate(candidate: Candidate, cfg: Config) -> ScoreResult:
         )
         components[key] = round(weight * share, 2)
 
+    unit = _price_per_m2(c, cfg)
+    discount = _discount_pct(c, cfg)
     return ScoreResult(
         passes=not n.failures,
         failures=tuple(n.failures),
@@ -414,4 +519,7 @@ def evaluate(candidate: Candidate, cfg: Config) -> ScoreResult:
         monthly_total=total,
         total_complete=complete,
         access_km=access_km,
+        price_per_m2=None if unit is None else round(unit, 2),
+        reference_per_m2=c.price_per_m2_reference,
+        discount=None if discount is None else round(discount, 2),
     )

@@ -264,6 +264,7 @@ def test_all_runs_locate_and_flood_before_and_after_read(monkeypatch, capsys):
         "run_dedup": "dedup",
         "run_locate": "locate",
         "run_flood": "flood",
+        "run_prices": "prices",
         "run_score": "score",
         "run_sheet": "sheet",
     }
@@ -274,6 +275,7 @@ def test_all_runs_locate_and_flood_before_and_after_read(monkeypatch, capsys):
         "collect",
         "locate",
         "flood",
+        "prices",
         "read",
         "locate",
         "flood",

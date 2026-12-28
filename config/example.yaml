@@ -13,9 +13,9 @@ filters:
   # rent: rent + condo fee + property tax + fees, per month
   max_monthly_total: 2500
   # buy: asking price; the "with parking" ceiling is optional
-  # max_price: 400000
-  # max_price_with_parking: 450000
-  max_condo_fee: null
+  # max_price: 620000
+  # max_price_with_parking: 680000
+  # max_condo_fee: 850        # buy only; see config/example-buy.yaml
   min_bedrooms: 2       # default 1 when omitted
   min_bathrooms: 1      # default 1 when omitted
   min_area_m2: 45
@@ -36,6 +36,9 @@ places:
 # Neighborhood tiers, checked in order. The neighborhood is the official one,
 # computed from the coordinates. A tier with no condition matches everything.
 neighborhoods:
+  # true: every tier must name neighborhoods or a near_place (no catch-all tier), and a
+  # listing whose neighborhood no tier names fails "neighborhood not listed". Default false.
+  only_listed: false
   tiers:
     - label: P1
       neighborhoods: [Cidade Baixa, Menino Deus, Moinhos de Vento]
@@ -77,6 +80,15 @@ http:
 # Folder for the local state, the cache and downloaded layers (ignored by git).
 # A relative path is relative to the folder you run house-hunter from.
 data_dir: data
+# Folder for the downloaded layers and sales files, shared by several searches.
+# Optional: when omitted it is data_dir/layers. See config/example-buy.yaml.
+# layers_dir: data/layers
+
+# Buy searches only: the reference R$/m² of each neighborhood. listings (the default)
+# uses the active listings; sales uses the city's real sales (region sales_data).
+# The other keys apply to sales only; see config/example-buy.yaml.
+price_reference:
+  source: listings
 
 read:
   refresh_days: 30            # read a listing page again after this many days

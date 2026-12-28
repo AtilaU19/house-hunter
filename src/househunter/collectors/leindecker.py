@@ -1,8 +1,11 @@
-"""Leindecker (leindecker.com.br): rent search results.
+"""Leindecker (leindecker.com.br): rent and sale search results.
 
 Search pages are paged with ``pagina/N/`` at the end of the URL; the search's
-title says how many listings it has ("521 apartamentos para alugar ..."). Each
-page streams its listings as Next.js flight data: every listing is an
+title says how many listings it has ("521 apartamentos para alugar ..."). A
+sale search uses the path word ``comprar`` and its listings are under
+``/imovel/venda/``; a rent search uses ``alugar`` and ``/imovel/locacao/``. A
+search can be narrowed to one neighborhood (``bairros/<slug>/`` after the city).
+Each page streams its listings as Next.js flight data: every listing is an
 ``article`` element with the class ``imovel-ld`` in a React tree, and its fields
 (code, link, title, neighborhood, area, bedrooms, parking, rent) sit in that
 tree. Parts of a tree can arrive as separate rows of the stream, referenced as
@@ -19,7 +22,7 @@ import json
 import re
 from html import unescape
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from househunter.collectors.base import (
     RESULT_ERRORS,
@@ -32,6 +35,8 @@ from househunter.collectors.base import (
     mapping,
     number,
     property_type,
+    search_places,
+    slug,
     stated_fee,
     text,
 )
@@ -50,6 +55,10 @@ _TYPE_WORDS = {
     "house": ("casas", "casas-em-condominio"),
 }
 _ALL_WORDS = ("imoveis",)
+# Configuration mode -> the path word of its search pages.
+_PATHS = {"rent": "alugar", "buy": "comprar"}
+# The path segment of a listing's URL -> its kind.
+_KIND_SEGMENTS = {"venda": "buy", "locacao": "rent"}
 MAX_PAGES = 60
 _REFERENCE = re.compile(r"^\$L?([0-9a-f]+)$")
 _TOTAL = re.compile(r"^\s*(\d[\d.]*)\s+\w")
@@ -73,9 +82,12 @@ def category_words(search: Search) -> tuple[str, ...]:
     return tuple(dict.fromkeys(word for kind in types for word in _TYPE_WORDS[kind]))
 
 
-def search_url(search: Search, page: int, word: str) -> str:
+def search_url(search: Search, page: int, word: str, neighborhood: str | None = None) -> str:
     location = quote(search.setting("location"), safe="+-")
-    url = f"{BASE_URL}/busca/finalidade/alugar/cidade/{location}/categorias/{word}/"
+    url = f"{BASE_URL}/busca/finalidade/{_PATHS[search.mode]}/cidade/{location}/"
+    if neighborhood is not None:
+        url += f"bairros/{slug(neighborhood)}/"
+    url += f"categorias/{word}/"
     if page > 1:
         url += f"pagina/{page}/"
     return url
@@ -194,7 +206,16 @@ def _price_text(card: list[Any]) -> str | None:
     return None
 
 
-def _listing(article: list[Any]) -> Listing:
+def _url_kind(url: str | None) -> str | None:
+    """ "buy" or "rent" from the path of a listing URL, None when it says neither."""
+    segments = set(urlsplit(url or "").path.split("/"))
+    for segment, kind in _KIND_SEGMENTS.items():
+        if segment in segments:
+            return kind
+    return None
+
+
+def _listing(article: list[Any], mode: str) -> Listing:
     code = text(article[3].get("data-codigo"))
     if not code:
         raise CollectorError("a result without code")
@@ -204,11 +225,18 @@ def _listing(article: list[Any]) -> Listing:
     href = text(link[3].get("href"))
     if not href or not href.startswith(_SITE_PREFIX):
         raise CollectorError(f"result {code} links outside the site")
+    kind = _url_kind(href)
+    if kind is None:
+        raise CollectorError(f"result {code} does not say whether it is for sale or rent")
+    if kind != mode:
+        raise CollectorError(f"result {code} is a {kind} listing inside a {mode} search")
     heading = _find(article, "h2")
     bold = _find(heading, "b") if heading is not None else None
     zeros: list[str] = []
+    price_field = "sale_price" if kind == "buy" else "rent"
     card = _find(article, "span", "valores-card")
     area = bedrooms = parking = None
+    price = stated_fee(_price_text(card) if card is not None else None, price_field, zeros)
     for item in _find_all(article, "li"):
         label = text(_plain(item)) or ""
         if area is None and label.endswith("m²"):
@@ -223,7 +251,8 @@ def _listing(article: list[Any]) -> Listing:
         url=href,
         title=text(link[3].get("title")),
         property_type=(property_type(_first_text(heading)) if heading is not None else None),
-        rent=stated_fee(_price_text(card) if card is not None else None, "rent", zeros),
+        rent=price if kind == "rent" else None,
+        sale_price=price if kind == "buy" else None,
         area_m2=area,
         bedrooms=bedrooms,
         parking_spaces=parking,
@@ -255,10 +284,13 @@ def _total(row: Any) -> int | None:
     return count(match.group(1)) if match else None
 
 
-def parse_search_page(html: str) -> tuple[list[Listing], int | None, list[str], int | None]:
+def parse_search_page(
+    html: str, mode: str = "rent"
+) -> tuple[list[Listing], int | None, list[str], int | None]:
     """(listings on this page, last page number when the page links to it, problems
-    with single results, the search's total when its title says it). A listing
-    code repeated on the page keeps its first sighting."""
+    with single results, the search's total when its title says it). ``mode`` is
+    the search's: a listing of the other kind is a problem. A listing code
+    repeated on the page keeps its first sighting."""
     listings: list[Listing] = []
     problems: list[str] = []
     seen: set[str] = set()
@@ -278,7 +310,7 @@ def parse_search_page(html: str) -> tuple[list[Listing], int | None, list[str], 
             continue
         for article in articles:
             try:
-                listing = _listing(article)
+                listing = _listing(article, mode)
             except RESULT_ERRORS as exc:
                 problems.append(f"skipped a result: {type(exc).__name__}: {exc}")
                 continue
@@ -294,15 +326,19 @@ class LeindeckerCollector:
 
     def collect(self, client: PoliteClient, search: Search) -> CollectResult:
         result = CollectResult()
-        if search.mode != "rent":
-            result.note = "only rent searches are supported for this site so far"
+        if search.mode not in _PATHS:
+            result.note = "only rent and buy searches are supported for this site"
             return result
         problems: list[str] = []
         reasons: list[str] = []
         totals: list[int | None] = []
         stopped = False
-        for word in category_words(search):
-            keys, total, stop = self._read_category(client, search, word, result, problems)
+        searches = [
+            (word, place) for word in category_words(search) for place in search_places(search)
+        ]
+        for word, place in searches:
+            label = word if place is None else f"{word} in {place}"
+            keys, total, stop = self._read_category(client, search, word, place, result, problems)
             totals.append(total)
             if stop is not None:
                 problems.append(stop)
@@ -310,7 +346,7 @@ class LeindeckerCollector:
                 break
             ok, why = completeness(len(keys), total)
             if not ok:
-                reasons.append(f"{word}: {why}")
+                reasons.append(f"{label}: {why}")
         if not stopped and all(t is not None for t in totals):
             result.reported_total = sum(t for t in totals if t is not None)
         result.complete = not stopped and not reasons and not problems
@@ -322,24 +358,29 @@ class LeindeckerCollector:
         client: PoliteClient,
         search: Search,
         word: str,
+        place: str | None,
         result: CollectResult,
         problems: list[str],
     ) -> tuple[set[str], int | None, str | None]:
-        """Read every page of one category. Returns the listings read in it, the
+        """Read every page of one category, in one neighborhood or in the whole
+        location. Returns the listings read in it, the
         total the site reports for it and, when the reading stopped on a block
         or an error, the reason."""
+        label = word if place is None else f"{word} in {place}"
         keys: set[str] = set()
         total: int | None = None
         page = 1
         last: int | None = None
         try:
             while True:
-                url = search_url(search, page, word)
+                url = search_url(search, page, word, place)
                 response = client.get(url, cache=False)
                 if response.status != 200:
                     raise CollectorError(f"HTTP {response.status} for {url}")
-                listings, page_last, page_problems, page_total = parse_search_page(response.text())
-                problems += [f"{word}: {p}" for p in page_problems]
+                listings, page_last, page_problems, page_total = parse_search_page(
+                    response.text(), search.mode
+                )
+                problems += [f"{label}: {p}" for p in page_problems]
                 if page == 1:
                     last = page_last
                     total = page_total
@@ -349,7 +390,7 @@ class LeindeckerCollector:
                         last = min(last, -(-total // len(listings)) + 1)
                     if not listings and total is None:
                         problems.append(
-                            f"{word}: no listing and no total on the first page: "
+                            f"{label}: no listing and no total on the first page: "
                             "the layout may have changed"
                         )
                 for listing in listings:
@@ -361,16 +402,16 @@ class LeindeckerCollector:
                 # failed to read is not empty (its problems are noted).
                 if not listings and not page_problems:
                     if last is not None and page < last:
-                        problems.append(f"{word}: page {page} of {last} was empty")
+                        problems.append(f"{label}: page {page} of {last} was empty")
                     break
                 if last is None or page >= last:
                     break
                 if page >= MAX_PAGES:
-                    problems.append(f"{word}: stopped at the limit of {MAX_PAGES} pages")
+                    problems.append(f"{label}: stopped at the limit of {MAX_PAGES} pages")
                     break
                 page += 1
         except (FetchError, CollectorError) as exc:
-            return keys, total, f"{word}: stopped on page {page}: {exc}"
+            return keys, total, f"{label}: stopped on page {page}: {exc}"
         return keys, total, None
 
     def read(self, client: PoliteClient, listing: Listing) -> ListingPage:
@@ -434,14 +475,18 @@ def parse_listing_page(html: str, code: str | None = None) -> ListingPage:
     address = mapping(node.get("address"))
     size = mapping(node.get("floorSize"))
     zeros: list[str] = []
+    # The page's own URL says the kind; a page that says neither is a rent, as before.
+    kind = _url_kind(url) or "rent"
+    price_field = "sale_price" if kind == "buy" else "rent"
     try:
-        rent = stated_fee(offer.get("price"), "rent", zeros)
+        price = stated_fee(offer.get("price"), price_field, zeros)
         listing = Listing(
             source="leindecker",
             source_id=identifier,
             url=url,
             title=text(node.get("name")),
-            rent=rent,
+            rent=price if kind == "rent" else None,
+            sale_price=price if kind == "buy" else None,
             area_m2=number(size.get("value")),
             bedrooms=count(node.get("numberOfRooms")),
             neighborhood=text(address.get("streetAddress")),

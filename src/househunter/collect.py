@@ -42,6 +42,7 @@ def run_collection(
     store = store or StateStore(cfg.data_dir / "state.sqlite")
     outcomes = []
     try:
+        store.claim_mode(cfg.mode)
         for source in chosen:
             try:
                 collector = collector_for(source, cfg.region.source_settings.get(source, {}))

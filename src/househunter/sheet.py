@@ -52,6 +52,10 @@ COLUMNS: list[tuple[str, str, str]] = [
     ("other_fees", "Other fees", "Taxas"),
     ("total", "Monthly total", "Total mensal"),
     ("area", "Area (m²)", "Área (m²)"),
+    ("price_per_m2", "Price per m²", "Preço por m²"),
+    ("reference_per_m2", "Reference per m²", "Referência por m²"),
+    # Whole percent; negative means dearer than the reference.
+    ("discount", "Discount (%)", "Desconto (%)"),
     ("bedrooms", "Bedrooms (site)", "Quartos (site)"),
     ("bedrooms_text", "Bedrooms (text)", "Dormitórios (texto)"),
     ("bathrooms", "Bathrooms", "Banheiros"),
@@ -102,6 +106,11 @@ _PT_LABELS = {
     "listing text (not read)": "texto do anúncio (não lido)",
     "listing text (empty)": "texto do anúncio (vazio)",
     "condition": "estado",
+    "neighborhood not listed": "bairro não listado",
+    "discount below minimum": "desconto abaixo do mínimo",
+    "area (bedrooms not informed)": "área (quartos não informados)",
+    "discount (parking not informed)": "desconto (vaga não informada)",
+    "condo fee (exception not confirmed)": "condomínio (exceção não confirmada)",
 }
 
 
@@ -135,6 +144,10 @@ def _value(value: Any, language: str, digits: int = 2) -> Any:
     if isinstance(value, float):
         return round(value, digits)
     return value
+
+
+def _whole(value: float | None) -> int | None:
+    return None if value is None else round(value)
 
 
 def _address(listing: Listing) -> str | None:
@@ -197,6 +210,9 @@ def build_rows(cfg: Config, store: StateStore) -> list[dict[str, Any]]:
             "other_fees": here.other_fees,
             "total": result["monthly_total"] if result["total_complete"] else None,
             "area": here.area_m2,
+            "price_per_m2": result.get("price_per_m2"),
+            "reference_per_m2": result.get("reference_per_m2"),
+            "discount": _whole(result.get("discount")),
             "bedrooms": here.bedrooms,
             "bedrooms_text": features.get("bedrooms_stated"),
             "bathrooms": here.bathrooms,
@@ -458,6 +474,7 @@ def run_sheet(
     own_store = store is None
     store = store or StateStore(cfg.data_dir / "state.sqlite")
     try:
+        store.claim_mode(cfg.mode)
         rows = build_rows(cfg, store)
     finally:
         if own_store:

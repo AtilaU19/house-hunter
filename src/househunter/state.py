@@ -21,7 +21,7 @@ from typing import Any
 
 from househunter.models import PRICE_FIELDS, Listing
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 _TABLES = frozenset(
     {
         "meta",
@@ -33,6 +33,7 @@ _TABLES = frozenset(
         "locations",
         "flood",
         "results",
+        "price_references",
     }
 )
 
@@ -91,6 +92,19 @@ CREATE TABLE results (
     computed_at TEXT NOT NULL
 );
 """
+# Reference R$/m² per neighborhood from real sales (stage 2b, buy searches).
+# Replaced as a whole by each prices run. Added in schema 6.
+_PRICE_REFERENCES = """
+CREATE TABLE price_references (
+    neighborhood_key TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    price_per_m2 REAL NOT NULL,
+    samples INTEGER NOT NULL,
+    low REAL NOT NULL,
+    high REAL NOT NULL,
+    computed_at TEXT NOT NULL
+);
+"""
 # Upgrades from each older schema, applied in order, each in one transaction.
 _UPGRADES = {
     1: (
@@ -112,6 +126,11 @@ _UPGRADES = {
         "BEGIN;\n"
         + _RESULTS
         + "UPDATE meta SET value = '5' WHERE key = 'schema_version';\nCOMMIT;\n"
+    ),
+    5: (
+        "BEGIN;\n"
+        + _PRICE_REFERENCES
+        + "UPDATE meta SET value = '6' WHERE key = 'schema_version';\nCOMMIT;\n"
     ),
 }
 
@@ -188,6 +207,7 @@ CREATE TABLE observations (
 {groups}
 {places}
 {results}
+{price_references}
 INSERT INTO meta (key, value) VALUES ('schema_version', '{version}');
 COMMIT;
 """
@@ -275,6 +295,7 @@ class StateStore:
                         groups=_GROUPS,
                         places=_PLACES,
                         results=_RESULTS,
+                        price_references=_PRICE_REFERENCES,
                     )
                 )
             except sqlite3.Error:
@@ -311,6 +332,35 @@ class StateStore:
         if not _TABLES <= tables:
             missing = ", ".join(sorted(_TABLES - tables))
             raise StateError(f"{self.path} is incomplete (missing tables: {missing})")
+
+    # -- search mode ------------------------------------------------------------
+
+    def claim_mode(self, mode: str) -> None:
+        """Bind this database to one search mode (rent or buy) on the first run.
+
+        A database that holds another mode's listings is refused: its prices
+        and references would mix two kinds of ad. A database created before
+        the key existed belongs to the kind of price its listings state."""
+        row = self._db.execute("SELECT value FROM meta WHERE key = 'search_mode'").fetchone()
+        held = row[0] if row is not None else self._mode_of_listings()
+        if held is None or (row is None and held == mode):
+            with self._tx() as db:
+                db.execute("INSERT INTO meta (key, value) VALUES ('search_mode', ?)", (mode,))
+            return
+        if held != mode:
+            raise StateError(
+                f"this data_dir holds a {held} search; use another data_dir for a {mode} search"
+            )
+
+    def _mode_of_listings(self) -> str | None:
+        """rent or buy, from the first listing that states a price; None when none does."""
+        for (data,) in self._db.execute("SELECT data FROM listings"):
+            listing = json.loads(data)
+            if listing.get("rent") is not None:
+                return "rent"
+            if listing.get("sale_price") is not None:
+                return "buy"
+        return None
 
     # -- runs ---------------------------------------------------------------
 
@@ -619,6 +669,38 @@ class StateStore:
     def flood(self, key: str) -> dict[str, float | None]:
         rows = self._db.execute("SELECT layer, distance_m FROM flood WHERE key = ?", (key,))
         return {r[0]: r[1] for r in rows}
+
+    # -- price references (stage 2b) -----------------------------------------------
+
+    def replace_price_references(self, rows: list[dict[str, Any]]) -> None:
+        """Replace every reference. Each row has "neighborhood_key", "name",
+        "price_per_m2", "samples", "low" and "high"."""
+        now = self._stamp()
+        with self._tx() as db:
+            db.execute("DELETE FROM price_references")
+            db.executemany(
+                "INSERT INTO price_references (neighborhood_key, name, price_per_m2, samples, "
+                "low, high, computed_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                [
+                    (
+                        r["neighborhood_key"],
+                        r["name"],
+                        float(r["price_per_m2"]),
+                        int(r["samples"]),
+                        float(r["low"]),
+                        float(r["high"]),
+                        now,
+                    )
+                    for r in rows
+                ],
+            )
+
+    def price_references(self) -> dict[str, dict[str, Any]]:
+        """Stored references keyed by neighborhood key (see places.name_key)."""
+        out: dict[str, dict[str, Any]] = {}
+        for row in self._db.execute("SELECT * FROM price_references ORDER BY neighborhood_key"):
+            out[row["neighborhood_key"]] = dict(row)
+        return out
 
     # -- results (stage 6) ------------------------------------------------------
 

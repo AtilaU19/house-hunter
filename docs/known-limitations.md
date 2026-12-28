@@ -56,9 +56,14 @@ path in every command (`status` already does).
 
 ## Collectors (`src/househunter/collectors/`)
 
-**L16. Rent searches only.** The search URLs for purchases were not verified, so
-a `buy` search ends as a partial run with that reason instead of guessing.
-*Fix:* check each site's purchase search pages and add them.
+**L16. Purchases are collected from two sites.** Auxiliadora and Leindecker.
+Guarida's purchase search was not verified and Máffer's purchase address
+answered "not found" on 2026-12-28, so there a `buy` search ends as a partial run with that reason instead of guessing.
+*Fix:* check Guarida's purchase search pages, and add sites that sell.
+
+**L59. The property tax of a sale on Auxiliadora is to confirm.** The site
+prints it without saying whether it is monthly or yearly, so it is kept as
+stated in the listing's `extra` and is neither shown nor counted.
 
 **L17. Guarida splits by whole reais.** When more than 15 listings share one
 price, the search is read again sorted by smallest and by largest area, which
@@ -90,8 +95,8 @@ R$ 1 is left, and to confirm when one of those is; an insurance charged apart
 and not in that total is not known.
 
 **L58. A narrower search marks listings gone.** A complete run marks as gone
-every listing of the site it did not see. After the budget or the property types
-of the configuration are narrowed, listings still online but outside the new
+every listing of the site it did not see. After the budget, the property types
+or the listed neighborhoods of the configuration are narrowed, listings still online but outside the new
 search are marked too, and come back when the search is widened.
 
 **L22. Every run reads the search pages again.** They are never cached, so a
@@ -125,7 +130,7 @@ other words. The texts stay in the local state, which git ignores.
 
 **L27. Thresholds are fixed in code.** Same building: same address, or 40 m
 (15 m when both addresses are stated and differ); same unit: area within 3 m² or
-5 %, rent within 15 %, text similarity 0.6 (0.85 on one site). They are tuning,
+5 %, price within 15 %, text similarity 0.6 (0.85 on one site). They are tuning,
 not search criteria, so they are not in the configuration.
 
 **L28. Neighboring buildings can look like one.** When a listing has
@@ -168,7 +173,7 @@ as unknown.
 "farther than 20 km". The layers are estimates (see the README).
 
 **L34. Layers are downloaded once and never refreshed.** The flood GeoPackage
-is about 220 MB. To refresh a layer, delete its file in `data_dir/layers`. A
+is about 220 MB. To refresh a layer, delete its file in the layers folder. A
 connection that drops is resumed within the same run (if the server names no
 version of the file, only its size is compared); a run that ends before
 the file is complete starts it again.
@@ -185,11 +190,27 @@ robots.txt disallows.
 *Fix:* read the published schedule files (allowed downloads) and compute direct
 lines within `max_walk_to_stop_m`.
 
-**L37. The price reference comes from the listings themselves**, not from real
-transactions: the median asking price per m² in the same official neighborhood,
-with at least 5 listings (including the one being scored). The city's property
-transfer tax (ITBI) records, which the old purchase project used, are not read
-yet.
+**L37. For rent, the price reference comes from the listings themselves**, not
+from real contracts: the median asking price per m² in the same official
+neighborhood, with at least 5 listings (including the one being scored). A
+purchase search uses the same unless `price_reference.source` is `sales`.
+
+**L60. A reference from real sales is one number per neighborhood.** It does not
+know the condition, the floor or the street of what was sold, and the value
+declared for the tax can differ from the price paid. `price_reference` narrows
+the sales by area, age and date for the whole search, not for each listing.
+A listing without an official neighborhood has no reference, so its discount is
+to confirm. The region file fixes the kinds of building that count: only
+apartments in Porto Alegre, so a search for houses would be compared with
+apartments (use `source: listings` there).
+
+**L62. Some rules of the sales reference are fixed in code.** Only transfers of
+at least 99 % of the property count, a price per m² more than 5 times above or
+below the neighborhood's median is dropped, and the files are downloaded again
+after 30 days.
+
+**L61. The minimum discount does not vary with the bedrooms.** The filter has
+one minimum, and a lower one with parking.
 
 **L38. Score curves are fixed in code.** Weights are configurable; the shapes
 are not: budget points fall from 75 % to 100 % of the budget, price per m² from
@@ -245,7 +266,8 @@ more easily than data: a layout change shows up as partial runs with the
 reason (no card and no total on the first page). The site's coordinates are
 not published, see L47. Its pages also overlap (the order shifts while a run
 reads them: a listing can show on two pages and another on none), so a run
-can read fewer listings than the total and stay partial.
+can read fewer listings than the total and stay partial. Searches limited to
+neighborhoods (`only_listed`) are shorter and suffer less from it.
 
 ## Jetimob platform (`src/househunter/collectors/jetimob.py`)
 
@@ -262,7 +284,8 @@ listing is marked gone only when the search stops showing it.
 
 **L52. An approximate map point is dropped only after the listing page is
 read.** The platform marks it on the listing page; until then the search
-result's point is used for the neighborhood and the flood distance.
+result's point is used for the neighborhood and the flood distance. A listing
+that point rules out is not read, so an approximate point can hide it.
 
 **L53. The platform's furnished field is not read**, since what its codes mean
 is not documented; the listing text still says it.

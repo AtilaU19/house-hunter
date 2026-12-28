@@ -6,14 +6,18 @@ fixed in a single pass.
 
 from __future__ import annotations
 
+import difflib
 import math
 import re
 import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import yaml
+
+if TYPE_CHECKING:  # the sales module imports places, which imports this module
+    from househunter.sales import SalesFormat
 
 MODES = ("rent", "buy")
 PROPERTY_TYPES = ("apartment", "house", "studio", "penthouse", "other")
@@ -37,6 +41,45 @@ SCORE_CRITERIA = {
         "access",
     ),
 }
+PRICE_SOURCES = ("listings", "sales")
+# Every key a search file may hold, per section.
+KEYS: dict[str, tuple[str, ...]] = {
+    "search": ("name", "mode", "region"),
+    "filters": (
+        "max_monthly_total",
+        "max_price",
+        "max_price_with_parking",
+        "max_condo_fee",
+        "max_condo_fee_exception",
+        "condo_fee_exception_discount_pct",
+        "min_discount_pct",
+        "min_discount_pct_with_parking",
+        "min_bedrooms",
+        "min_bathrooms",
+        "min_area_m2",
+        "min_area_m2_by_bedrooms",
+        "property_types",
+        "require_parking",
+    ),
+    "neighborhoods": ("only_listed", "tiers", "excluded"),
+    "price_reference": (
+        "source",
+        "months",
+        "min_area_m2",
+        "max_area_m2",
+        "max_year_built",
+        "min_samples",
+    ),
+    "flood": ("enabled", "min_distance_m"),
+    "scoring": ("weights",),
+    "dedup": ("max_per_building",),
+    "http": ("delay_seconds", "max_requests_per_site", "contact", "cache_hours"),
+    "read": ("refresh_days", "max_pages_per_site"),
+    "output": ("google_sheet_id", "credentials_env", "xlsx_path", "tab", "language"),
+}
+TOP_KEYS = (*KEYS, "places", "sources", "data_dir", "layers_dir")
+PLACE_KEYS = ("name", "lat", "lon", "max_straight_km", "max_walk_to_stop_m", "required")
+TIER_KEYS = ("label", "neighborhoods", "near_place", "max_km")
 MIN_DELAY_SECONDS = 2.0
 LANGUAGES = ("en", "pt-BR")
 MAX_CACHE_HOURS = 24.0 * 366
@@ -57,6 +100,11 @@ class Filters:
     max_price: float | None = None
     max_price_with_parking: float | None = None
     max_condo_fee: float | None = None
+    # Buy only. Discount = 1 - (price per m2 / reference per m2), in percent.
+    min_discount_pct: float | None = None
+    min_discount_pct_with_parking: float | None = None  # lower than min_discount_pct
+    max_condo_fee_exception: float | None = None  # above max_condo_fee, up to here
+    condo_fee_exception_discount_pct: float | None = None
     min_bedrooms: int = 1
     min_bathrooms: int = 1
     min_area_m2: float | None = None
@@ -84,6 +132,27 @@ class Tier:
 
 
 @dataclass(frozen=True)
+class PriceReference:
+    """Where the R$/m² reference of each neighborhood comes from."""
+
+    source: str = "listings"  # "listings" (asking prices) or "sales" (real sales, buy only)
+    months: int = 18  # sales: how far back the sales count
+    min_area_m2: float | None = None  # sales: area range of comparable sales
+    max_area_m2: float | None = None
+    max_year_built: int | None = None
+    min_samples: int = 5  # sales: fewer sales in a neighborhood give no reference
+
+
+@dataclass(frozen=True)
+class SalesSource:
+    """The region's file of real sales (for example a city's transfer tax records)."""
+
+    license: str
+    files: tuple[str, ...]  # https URLs of .zip or .csv files
+    format: SalesFormat
+
+
+@dataclass(frozen=True)
 class FloodLayer:
     id: str
     name: str
@@ -105,6 +174,7 @@ class Region:
     # Per-site values for this region, such as how the site writes the city in
     # its URLs. Site vocabulary, not search criteria.
     source_settings: dict[str, dict[str, str]] = field(default_factory=dict)
+    sales: SalesSource | None = None
 
 
 @dataclass(frozen=True)
@@ -148,6 +218,11 @@ class Config:
     read_refresh_days: float = 30.0
     # Page requests per site and run (read, removed or failed); the rest waits.
     read_max_pages_per_site: int = 100
+    # Every tier must name neighborhoods or a near place; a listing outside them fails.
+    only_listed_neighborhoods: bool = False
+    price_reference: PriceReference = field(default_factory=PriceReference)
+    # Downloaded layers and sales files; None means data_dir/layers.
+    layers_dir: Path | None = None
 
 
 def _read_yaml(path: Path, problems: list[str]) -> dict[str, Any] | None:
@@ -184,7 +259,21 @@ def _mapping(value: Any, where: str, problems: list[str]) -> dict[Any, Any]:
 
 
 def _section(data: dict[str, Any], key: str, problems: list[str]) -> dict[str, Any]:
-    return _mapping(data.get(key), key, problems)
+    section = _mapping(data.get(key), key, problems)
+    _known_keys(section, KEYS[key], f"{key}.", problems)
+    return section
+
+
+def _known_keys(
+    section: dict[Any, Any], known: tuple[str, ...], where: str, problems: list[str]
+) -> None:
+    """A key nobody reads is an error, not silence: a misspelled filter would do nothing."""
+    for key in section:
+        if key in known:
+            continue
+        close = difflib.get_close_matches(str(key), known, n=1)
+        hint = f" (did you mean {close[0]}?)" if close else f" (keys: {', '.join(known)})"
+        problems.append(f"{where}{key} is not a key{hint}")
 
 
 def _number(
@@ -252,9 +341,10 @@ def _names(value: Any, where: str, problems: list[str]) -> tuple[str, ...]:
 
 
 def _key(name: str) -> str:
-    """Comparison key for names: accents, case and spacing do not matter."""
+    """Comparison key for names, the same rule as places.name_key: accents, case,
+    spaces and punctuation do not matter ("Mont'Serrat" is "Mont Serrat")."""
     plain = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode()
-    return " ".join(plain.casefold().split())
+    return "".join(re.findall(r"[a-z0-9]+", plain.casefold()))
 
 
 def load_region(path: Path, problems: list[str]) -> Region | None:
@@ -335,6 +425,7 @@ def load_region(path: Path, problems: list[str]) -> Region | None:
             problems.append(f"{where}: source_settings.{site} values must be non-empty text")
             continue
         settings[str(site)] = {str(k): v.strip() for k, v in values.items()}
+    sales = _sales_source(data, where, problems)
     return Region(
         id=region_id or path.stem,
         name=name or "",
@@ -347,7 +438,52 @@ def load_region(path: Path, problems: list[str]) -> Region | None:
         sources=sources,
         attribution=_names(data.get("attribution"), f"{where}: attribution", problems),
         source_settings=settings,
+        sales=sales,
     )
+
+
+def _sales_source(data: dict[str, Any], where: str, problems: list[str]) -> SalesSource | None:
+    raw = data.get("sales_data")
+    if raw is None:
+        return None
+    raw = _mapping(raw, f"{where}: sales_data", problems)
+    for key in raw:
+        if key not in ("license", "files", "format"):
+            problems.append(f"{where}: sales_data.{key} is not a key (license, files, format)")
+    license_ = _text(raw.get("license"), f"{where}: sales_data.license", problems)
+    if not license_:
+        problems.append(f"{where}: sales_data.license is required")
+    files: list[str] = []
+    names: set[str] = set()
+    raw_files = raw.get("files")
+    if not isinstance(raw_files, list) or not raw_files:
+        problems.append(f"{where}: sales_data.files must be a non-empty list of URLs")
+        raw_files = []
+    for url in raw_files:
+        if not isinstance(url, str) or not url.startswith("https://"):
+            problems.append(f"{where}: sales_data.files must hold https URLs, got {url!r}")
+            continue
+        if not url.lower().split("?")[0].endswith((".zip", ".csv")):
+            problems.append(f"{where}: sales_data.files must end in .zip or .csv: {url}")
+            continue
+        name = url.split("?")[0].rsplit("/", 1)[-1]
+        if name in names:
+            problems.append(f"{where}: sales_data.files has two files named {name}")
+        names.add(name)
+        files.append(url)
+    if "format" not in raw:
+        problems.append(f"{where}: sales_data.format is required")
+        return None
+    from househunter.sales import SalesError, format_from_mapping
+
+    try:
+        fmt = format_from_mapping(raw["format"])
+    except SalesError as exc:
+        problems.append(f"{where}: sales_data.format: {exc}")
+        return None
+    if not files or not license_:
+        return None
+    return SalesSource(license=license_, files=tuple(files), format=fmt)
 
 
 def _count(section: dict[str, Any], key: str, where: str, default: int, problems: list[str]) -> int:
@@ -358,9 +494,53 @@ def _count(section: dict[str, Any], key: str, where: str, default: int, problems
     return default if value is None else int(value)
 
 
+RENT_ONLY_FILTERS = ("max_monthly_total",)
+BUY_ONLY_FILTERS = (
+    "max_price",
+    "max_price_with_parking",
+    "max_condo_fee",
+    "min_discount_pct",
+    "min_discount_pct_with_parking",
+    "max_condo_fee_exception",
+    "condo_fee_exception_discount_pct",
+)
+
+
 def _filters(data: dict[str, Any], mode: str | None, problems: list[str]) -> Filters:
     f = _section(data, "filters", problems)
     num = lambda k, **kw: _number(f.get(k), f"filters.{k}", problems, **kw)  # noqa: E731
+
+    def pct(k: str) -> float | None:
+        value = num(k, minimum=0)
+        if value is not None and value > 100:
+            problems.append(f"filters.{k} must be at most 100, got {value:g}")
+        return value
+
+    foreign = {"rent": BUY_ONLY_FILTERS, "buy": RENT_ONLY_FILTERS}.get(mode or "", ())
+    for k in foreign:
+        if f.get(k) is not None:
+            other = "buy" if mode == "rent" else "rent"
+            problems.append(f"filters.{k} applies only to {other} searches (search.mode {other})")
+    min_disc = pct("min_discount_pct")
+    min_disc_parking = pct("min_discount_pct_with_parking")
+    condo_exception = num("max_condo_fee_exception", minimum=0)
+    exception_disc = pct("condo_fee_exception_discount_pct")
+    if min_disc_parking is not None:
+        if min_disc is None:
+            problems.append(
+                "filters.min_discount_pct_with_parking requires filters.min_discount_pct"
+            )
+        elif min_disc_parking > min_disc:
+            problems.append(
+                "filters.min_discount_pct_with_parking must not be higher than "
+                "filters.min_discount_pct"
+            )
+    if condo_exception is not None and f.get("max_condo_fee") is None:
+        problems.append("filters.max_condo_fee_exception requires filters.max_condo_fee")
+    if exception_disc is not None and condo_exception is None:
+        problems.append(
+            "filters.condo_fee_exception_discount_pct requires filters.max_condo_fee_exception"
+        )
     by_bedrooms: dict[int, float] = {}
     raw = _mapping(f.get("min_area_m2_by_bedrooms"), "filters.min_area_m2_by_bedrooms", problems)
     for k, v in raw.items():
@@ -388,6 +568,10 @@ def _filters(data: dict[str, Any], mode: str | None, problems: list[str]) -> Fil
         max_price=num("max_price", positive=True),
         max_price_with_parking=num("max_price_with_parking", positive=True),
         max_condo_fee=num("max_condo_fee", minimum=0),
+        min_discount_pct=min_disc,
+        min_discount_pct_with_parking=min_disc_parking,
+        max_condo_fee_exception=condo_exception,
+        condo_fee_exception_discount_pct=exception_disc,
         min_bedrooms=_count(f, "min_bedrooms", "filters.min_bedrooms", 1, problems),
         min_bathrooms=_count(f, "min_bathrooms", "filters.min_bathrooms", 1, problems),
         min_area_m2=num("min_area_m2", positive=True),
@@ -407,6 +591,14 @@ def _filters(data: dict[str, Any], mode: str | None, problems: list[str]) -> Fil
         and filters.max_price_with_parking < filters.max_price
     ):
         problems.append("filters.max_price_with_parking must not be lower than filters.max_price")
+    if (
+        filters.max_condo_fee is not None
+        and filters.max_condo_fee_exception is not None
+        and filters.max_condo_fee_exception < filters.max_condo_fee
+    ):
+        problems.append(
+            "filters.max_condo_fee_exception must not be lower than filters.max_condo_fee"
+        )
     return filters
 
 
@@ -422,6 +614,7 @@ def _places(data: dict[str, Any], region: Region | None, problems: list[str]) ->
         if not isinstance(p, dict):
             problems.append(f"{where} needs at least a name, lat and lon")
             continue
+        _known_keys(p, PLACE_KEYS, f"{where}.", problems)
         name = _text(p.get("name"), f"{where}.name", problems)
         if not name:
             problems.append(f"{where} needs at least a name, lat and lon")
@@ -461,8 +654,9 @@ def _places(data: dict[str, Any], region: Region | None, problems: list[str]) ->
 
 def _tiers(
     data: dict[str, Any], places: tuple[Place, ...], problems: list[str]
-) -> tuple[tuple[Tier, ...], tuple[str, ...]]:
+) -> tuple[tuple[Tier, ...], tuple[str, ...], bool]:
     n = _section(data, "neighborhoods", problems)
+    only_listed = _bool(n.get("only_listed"), "neighborhoods.only_listed", problems, False)
     raw = n.get("tiers")
     if not isinstance(raw, list) or not raw:
         problems.append("neighborhoods.tiers must be a non-empty list")
@@ -476,6 +670,7 @@ def _tiers(
         if not label:
             problems.append(f"{where} needs a label")
             continue
+        _known_keys(t, TIER_KEYS, f"{where}.", problems)
         if any(x.label == label for x in tiers):
             problems.append(f"{where}: duplicate label '{label}'")
         names = _names(t.get("neighborhoods"), f"{where}.neighborhoods", problems)
@@ -505,7 +700,63 @@ def _tiers(
             problems.append(
                 f"neighborhood '{name}' is both excluded and in tier '{owner[_key(name)]}'"
             )
-    return tuple(tiers), excluded
+    if only_listed:
+        for tier in tiers:
+            if not tier.neighborhoods and tier.near_place is None:
+                problems.append(
+                    f"neighborhoods.only_listed: tier '{tier.label}' has neither neighborhoods "
+                    "nor near_place (a catch-all tier contradicts only_listed)"
+                )
+        if not any(tier.neighborhoods for tier in tiers):
+            problems.append("neighborhoods.only_listed needs at least one tier with neighborhoods")
+    return tuple(tiers), excluded, only_listed
+
+
+def _price_reference(
+    data: dict[str, Any], mode: str | None, region: Region | None, problems: list[str]
+) -> PriceReference:
+    raw = _section(data, "price_reference", problems)
+    source = _text(raw.get("source"), "price_reference.source", problems) or "listings"
+    if source not in PRICE_SOURCES:
+        problems.append(f"price_reference.source must be one of {', '.join(PRICE_SOURCES)}")
+    months = _count(raw, "months", "price_reference.months", 18, problems)
+    min_samples = _count(raw, "min_samples", "price_reference.min_samples", 5, problems)
+    if min_samples < 1:
+        problems.append("price_reference.min_samples must be at least 1")
+    min_area = _number(
+        raw.get("min_area_m2"), "price_reference.min_area_m2", problems, positive=True
+    )
+    max_area = _number(
+        raw.get("max_area_m2"), "price_reference.max_area_m2", problems, positive=True
+    )
+    if min_area is not None and max_area is not None and min_area > max_area:
+        problems.append("price_reference.min_area_m2 must not be larger than max_area_m2")
+    max_year = _number(
+        raw.get("max_year_built"),
+        "price_reference.max_year_built",
+        problems,
+        positive=True,
+        integer=True,
+    )
+    if source == "listings":
+        for k in raw:
+            if k in KEYS["price_reference"] and k != "source" and raw[k] is not None:
+                problems.append(f"price_reference.{k} applies only to source: sales")
+    if source == "sales":
+        if mode is not None and mode != "buy":
+            problems.append("price_reference.source 'sales' is only for buy searches")
+        if region is not None and region.sales is None:
+            problems.append(
+                f"price_reference.source is 'sales' but region {region.id} has no sales_data"
+            )
+    return PriceReference(
+        source=source,
+        months=months,
+        min_area_m2=min_area,
+        max_area_m2=max_area,
+        max_year_built=None if max_year is None else int(max_year),
+        min_samples=max(min_samples, 1),
+    )
 
 
 def load_config(path: str | Path, regions_dir: str | Path | None = None) -> Config:
@@ -515,6 +766,7 @@ def load_config(path: str | Path, regions_dir: str | Path | None = None) -> Conf
     data = _read_yaml(path, problems)
     if data is None:
         raise ConfigError(problems)
+    _known_keys(data, TOP_KEYS, "", problems)
 
     search = _section(data, "search", problems)
     mode = search.get("mode")
@@ -539,7 +791,8 @@ def load_config(path: str | Path, regions_dir: str | Path | None = None) -> Conf
 
     filters = _filters(data, mode, problems)
     places = _places(data, region, problems)
-    tiers, excluded = _tiers(data, places, problems)
+    tiers, excluded, only_listed = _tiers(data, places, problems)
+    price_reference = _price_reference(data, mode, region, problems)
 
     flood = _section(data, "flood", problems)
     flood_enabled = _bool(flood.get("enabled"), "flood.enabled", problems, default=True)
@@ -625,6 +878,8 @@ def load_config(path: str | Path, regions_dir: str | Path | None = None) -> Conf
         cache_hours=cache_hours,
     )
     data_dir = Path(_text(data.get("data_dir"), "data_dir", problems) or "data")
+    layers_text = _text(data.get("layers_dir"), "layers_dir", problems)
+    layers = Path(layers_text) if layers_text else None
     rd = _section(data, "read", problems)
     refresh = _number(
         rd.get("refresh_days", 30.0), "read.refresh_days", problems, minimum=0, required=True
@@ -669,5 +924,8 @@ def load_config(path: str | Path, regions_dir: str | Path | None = None) -> Conf
         data_dir=data_dir,
         read_refresh_days=refresh if refresh is not None else 30.0,
         read_max_pages_per_site=max(max_pages, 1),
+        only_listed_neighborhoods=only_listed,
+        price_reference=price_reference,
+        layers_dir=layers,
         path=path,
     )

@@ -10,9 +10,10 @@ importam para você, dá uma nota a cada imóvel e mantém tudo numa planilha do
 Google com mapa interativo.
 
 > **Situação: primeira versão, ainda não lançada.** Todas as etapas do
-> [roteiro](#roteiro) existem e têm testes, mas o fluxo inteiro ainda não foi
-> rodado de ponta a ponta contra os sites reais. Buscas de compra ainda não são
-> coletadas. As limitações conhecidas estão em
+> [roteiro](#roteiro) existem e têm testes, e buscas de aluguel e de compra
+> foram rodadas em sites reais da região de exemplo, até o arquivo `.xlsx`. A
+> gravação numa planilha real do Google e o mapa dentro dela ainda precisam ser
+> conferidos. As limitações conhecidas estão em
 > [docs/known-limitations.pt-BR.md](docs/known-limitations.pt-BR.md).
 
 ## Princípios de desenho
@@ -49,6 +50,15 @@ cp config/example.yaml config/local.yaml   # edite com os seus critérios
 
 `config/local.yaml` e a pasta `data/` são ignorados pelo git.
 
+Uma busca é de aluguel ou de compra, nunca as duas. Para compra, comece pelo
+outro exemplo, que tem a própria pasta de dados, e informe o arquivo em cada
+comando:
+
+```bash
+cp config/example-buy.yaml config/local-buy.yaml   # também ignorado pelo git
+.venv/bin/house-hunter -c config/local-buy.yaml check-config
+```
+
 `house-hunter collect` lê os resultados de busca de cada site em `sources`
 (`--source guarida` para um só) e os grava no estado local.
 `house-hunter read` lê então a página de cada anúncio novo ou desatualizado que
@@ -57,8 +67,10 @@ extrai as características do texto. `house-hunter dedup` descobre quais anúnci
 são o mesmo imóvel (em vários sites, ou duas vezes no mesmo) e quais ficam no
 mesmo prédio. `house-hunter locate` põe cada anúncio no seu bairro oficial a
 partir das coordenadas, e `house-hunter flood` mede a distância dele a cada
-camada de enchente (os dois baixam uma vez as camadas públicas para
-`data_dir/layers`). `house-hunter score` aplica os filtros, dá a nota de cada
+camada de enchente (os dois baixam uma vez as camadas públicas para a pasta de
+camadas). `house-hunter prices` transforma as vendas reais da cidade numa
+referência de preço por m² para cada bairro, nas buscas de compra que a pedem
+(veja [Buscas de compra](#buscas-de-compra)). `house-hunter score` aplica os filtros, dá a nota de cada
 imóvel e monta o ranking. `house-hunter sheet` grava o ranking no arquivo `.xlsx`
 e, se configurado, numa planilha do Google; `house-hunter all` roda todas as
 etapas em ordem (localiza os anúncios antes de lê-los, para que as páginas
@@ -67,19 +79,22 @@ estão ativos ou saíram do ar e as últimas rodadas de coleta.
 
 ## Coletores
 
-| Site | Como é lido | Observações |
-|---|---|---|
-| Guarida | dados JSON da página de busca | 15 resultados por página e sem parâmetro de página: a faixa de preço é dividida até cada parte caber numa página |
-| Auxiliadora Predial | dados da página, com o JSON-LD do schema.org como alternativa | 22 resultados por página; todo tipo de moradia é lido e os tipos são filtrados depois; os contatos de agência e corretor da página nunca são lidos |
-| Leindecker | os cartões de anúncio das páginas de busca (elementos renderizados da página); o JSON-LD da página do anúncio | uma busca por tipo de imóvel; sem coordenadas: bairro e enchente ficam a confirmar |
-| Máffer Imóveis (plataforma Jetimob) | dados das páginas de busca e de anúncio; o sitemap | uma busca mostra no máximo 64 resultados, então os demais aluguéis vêm do sitemap e são completados pela etapa de leitura; outro site Jetimob é questão de poucas linhas no arquivo da região |
+| Site | Aluguel | Compra | Como é lido | Observações |
+|---|---|---|---|---|
+| Guarida | sim | ainda não | dados JSON da página de busca | 15 resultados por página e sem parâmetro de página: a faixa de preço é dividida até cada parte caber numa página |
+| Auxiliadora Predial | sim | sim | dados da página, com o JSON-LD do schema.org como alternativa | 22 resultados por página; todo tipo de moradia é lido e os tipos são filtrados depois; os contatos de agência e corretor da página nunca são lidos |
+| Leindecker | sim | sim | os cartões de anúncio das páginas de busca (elementos renderizados da página); o JSON-LD da página do anúncio | uma busca por tipo de imóvel; sem coordenadas: bairro e enchente ficam a confirmar |
+| Máffer Imóveis (plataforma Jetimob) | sim | não: o endereço de compra dele responde "não encontrado" | dados das páginas de busca e de anúncio; o sitemap | uma busca mostra no máximo 64 resultados, então os demais aluguéis vêm do sitemap e são completados pela etapa de leitura; outro site Jetimob é questão de poucas linhas no arquivo da região |
 
 Quais outros sites foram conferidos, e por que cada um é coletado ou não, está
 em [docs/sources.pt-BR.md](docs/sources.pt-BR.md).
 
-Por enquanto todos leem só buscas de aluguel. Um coletor lê os resultados de
-busca (preço, taxas, área, cômodos, endereço, coordenadas); a etapa 3 vai ler a
-página de cada anúncio. Uma rodada só conta como completa quando leu tantos
+Um site que não atende a modalidade da busca termina a rodada dele como parcial,
+com esse motivo, e os outros seguem. Com `neighborhoods.only_listed`, a Auxiliadora e a
+Leindecker são consultadas um bairro por vez, em vez da cidade inteira.
+
+Um coletor lê os resultados de busca (preço, taxas, área, cômodos, endereço,
+coordenadas); a etapa de leitura lê a página de cada anúncio. Uma rodada só conta como completa quando leu tantos
 anúncios quanto o site diz ter; menos (ou mais) que isso é gravado como
 parcial, com o motivo. Uma taxa ou aluguel impresso como 0 fica como não
 informado, porque os sites imprimem 0 tanto para "não tem" quanto para "não
@@ -94,11 +109,12 @@ diz (dormitórios por extenso, elevador, andar, reforma) vira uma nota só,
 "texto do anúncio (não lido)" ou "texto do anúncio (vazio)". Os
 pontos da nota vêm só de valores informados, com os pesos da configuração. A
 referência de preço é a mediana do preço por m² dos anúncios coletados no mesmo
-bairro oficial (pelo menos 5). Cada imóvel aparece uma vez, pelo anúncio com o
+bairro oficial (pelo menos 5), ou as vendas reais da cidade numa busca de compra
+que as peça. Cada imóvel aparece uma vez, pelo anúncio com o
 melhor resultado, e no máximo `dedup.max_per_building` por prédio.
 
 Dois anúncios só viram o mesmo imóvel com evidência positiva: mesmo prédio
-(mesmo endereço, ou coordenadas a poucos metros) com a mesma área e aluguel
+(mesmo endereço, ou coordenadas a poucos metros) com a mesma área e preço
 próximo, ou o mesmo texto. Um valor ausente nunca junta, dois anúncios com
 quartos diferentes nunca juntam, e duas unidades do mesmo prédio no mesmo site
 ficam separadas, a menos que os textos sejam cópia.
@@ -109,6 +125,33 @@ desconhecido nos demais casos. Os dormitórios só contam quando o texto diz
 "dormitórios"; dependência, sótão ou quarto reversível deixam a contagem para
 confirmar. Chaves na Mão, QuintoAndar e Lopes não são suportados: os termos de uso deles
 proíbem coleta automatizada.
+
+## Buscas de compra
+
+Com `search.mode: buy`, o preço pedido toma o lugar do total mensal. Todos os
+filtros abaixo são opcionais:
+
+- `max_price`, e um `max_price_with_parking` maior.
+- `min_discount_pct`: quanto o preço por m² precisa estar abaixo da referência
+  do bairro, com um `min_discount_pct_with_parking` menor.
+- `max_condo_fee`, e `max_condo_fee_exception`: um condomínio entre os dois é
+  aceito com vaga, ou com desconto de pelo menos
+  `condo_fee_exception_discount_pct`.
+
+`price_reference.source` diz de onde vem a referência. `listings` é a mediana do
+preço pedido nos anúncios coletados. `sales` é a mediana de vendas reais, do
+arquivo que a região indica em `sales_data` (em Porto Alegre, os registros do
+ITBI). `months`, `min_area_m2`, `max_area_m2` e `max_year_built` escolhem quais
+vendas são comparáveis ao que você procura, e um bairro com menos de
+`min_samples` delas fica sem referência: o desconto fica então a confirmar.
+`house-hunter prices` baixa os arquivos e calcula as referências; depois de 30
+dias, baixa de novo. O arquivo da região também diz quais tipos de construção
+contam (apartamentos, em Porto Alegre) e como a cidade escreve os bairros que
+abrevia.
+
+Cada busca precisa do próprio `data_dir`: uma pasta que guarda anúncios de
+aluguel recusa uma busca de compra, e vice-versa. `layers_dir` permite que as
+duas compartilhem as camadas e os arquivos de vendas baixados.
 
 ## Importação assistida
 
@@ -138,22 +181,29 @@ sites levantados, e de quais precisam disto, está em
 
 ## Configuração
 
-- `config/example.yaml`: uma busca fictícia, toda comentada. Copie para
-  `config/local.yaml` e edite.
+- `config/example.yaml`: uma busca de aluguel fictícia, toda comentada. Copie
+  para `config/local.yaml` e edite.
+- `config/example-buy.yaml`: o mesmo para compra. Copie para
+  `config/local-buy.yaml`.
 - `config/regions/<região>.yaml`: dados públicos de uma região (limites,
-  bairros oficiais, camadas de enchente, dados abertos, sites suportados e
+  bairros oficiais, camadas de enchente, vendas reais, sites suportados e
   como cada site escreve a região nas URLs, em `source_settings`). Porto Alegre
   vem como região de exemplo.
 
-As chaves da configuração estão em inglês, como o código.
+As chaves da configuração estão em inglês, como o código. Uma chave que o Caçador
+de Casas não conhece, ou que é da outra modalidade, dá erro: um filtro escrito
+errado nunca passa em silêncio.
 
 A busca define a modalidade (`rent` para aluguel ou `buy` para compra), os
 filtros obrigatórios, os locais que precisam ficar acessíveis, as faixas de
 prioridade de bairro, as distâncias mínimas da enchente, os pesos do score
-(somando 100) e os sites a consultar.
+(somando 100) e os sites a consultar. Por padrão, um bairro que nenhuma faixa
+cita ainda passa, com menos pontos; com `neighborhoods.only_listed: true` ele é
+reprovado.
 
 `data_dir` (padrão `data`, relativo à pasta de onde o comando é rodado) guarda o
-banco local de estado, `state.sqlite`, e o cache de páginas. O banco guarda
+banco local de estado, `state.sqlite`, o cache de páginas e, a menos que
+`layers_dir` indique outra pasta, as camadas baixadas em `layers`. O banco guarda
 cada imóvel visto, quando apareceu pela primeira e pela última vez e cada preço
 observado. Um imóvel só é marcado como fora do ar depois de uma rodada do site
 dele que foi até o fim: uma rodada interrompida por bloqueio ou erro não marca
@@ -234,6 +284,7 @@ do unpkg (conferido pelo hash publicado) e o fundo do mapa do OpenStreetMap.
 | 7 | Planilha do Google que preserva as suas colunas, e `.xlsx` ✅ |
 | 8 | Mapa interativo dentro da planilha (Apps Script + Leaflet) ✅ |
 | 9 | Mais coletores (Leindecker; QuintoAndar e Lopes recusados pelos termos) ✅ |
+| 10 | Buscas de compra: coleta, desconto sobre vendas reais, exceção de condomínio ✅ |
 
 As limitações conhecidas, guardadas para correção posterior, estão em
 [docs/known-limitations.pt-BR.md](docs/known-limitations.pt-BR.md).
@@ -248,13 +299,17 @@ guardados neste repositório:
 - Camadas de enchente: mapeamento UFRGS/IPH v1.4, CC BY 4.0
   (<https://zenodo.org/records/14617475>): a área diretamente afetada em maio de
   2024 e a simulação hidrostática do pico de 5,30 m.
+- Vendas reais (registros do ITBI), usadas só pelas buscas de compra com
+  `price_reference.source: sales`: Prefeitura de Porto Alegre, CC BY
+  (<https://dadosabertos.poa.br>). Os arquivos baixados, com cada venda, ficam na
+  pasta de camadas (ignorada pelo git); os resultados usam só a mediana de cada
+  bairro.
 - Dados de mapa © colaboradores do OpenStreetMap, ODbL (fundo do mapa);
   biblioteca de mapa Leaflet (BSD-2-Clause).
 
-Não há geocodificação: os anúncios dos dois sites trazem coordenadas, e o
-serviço público Nominatim proíbe busca automatizada no robots.txt. Um anúncio
-sem coordenadas fica sem bairro e sem distância da enchente.
-- Dados abertos da Prefeitura de Porto Alegre (<https://dadosabertos.poa.br>).
+Não há geocodificação: a maioria dos sites informa coordenadas, e o serviço
+público Nominatim proíbe busca automatizada no robots.txt. Um anúncio sem
+coordenadas fica sem bairro e sem distância da enchente.
 
 As distâncias da enchente e os tempos de ônibus são estimativas. Confirme
 sempre no local.

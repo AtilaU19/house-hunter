@@ -221,24 +221,42 @@ def _features(item: Item) -> _Features:
     )
 
 
-def _rents_close(a: Listing, b: Listing) -> bool:
-    if a.rent is None or b.rent is None:
+def _close(x: float | None, y: float | None) -> bool:
+    """Two stated prices agree within RENT_REL_TOLERANCE; an unstated one never disagrees."""
+    if x is None or y is None:
         return True
-    larger = max(a.rent, b.rent)
-    return abs(a.rent - b.rent) <= RENT_REL_TOLERANCE * larger
+    return abs(x - y) <= RENT_REL_TOLERANCE * max(x, y)
+
+
+def _rents_close(a: Listing, b: Listing) -> bool:
+    return _close(a.rent, b.rent)
+
+
+def _sale_prices_close(a: Listing, b: Listing) -> bool:
+    return _close(a.sale_price, b.sale_price)
+
+
+def _other_kind(listing: Listing) -> bool:
+    """The ad states only a price of the other kind (an imported rent page in a
+    purchase search, or the reverse)."""
+    stated = listing.rent is not None or listing.sale_price is not None
+    return not stated and bool(listing.extra.get("price_other_kind"))
 
 
 def _conflict(fa: _Features, fb: _Features) -> bool:
     """True when two listings cannot be the same unit, whatever links them:
-    different stated bedrooms, unit numbers or floors, areas or rents apart."""
+    one for rent and one for sale, different stated bedrooms, unit numbers or
+    floors, areas or prices apart."""
     la, lb = fa.item.listing, fb.item.listing
+    if _other_kind(la) != _other_kind(lb):
+        return True
     if la.bedrooms is not None and lb.bedrooms is not None and la.bedrooms != lb.bedrooms:
         return True
     if fa.unit is not None and fb.unit is not None and fa.unit != fb.unit:
         return True
     if fa.floor is not None and fb.floor is not None and fa.floor != fb.floor:
         return True
-    if not _rents_close(la, lb):
+    if not _rents_close(la, lb) or not _sale_prices_close(la, lb):
         return True
     if la.area_m2 is not None and lb.area_m2 is not None:
         tolerance = max(AREA_ABS_TOLERANCE_M2, AREA_REL_TOLERANCE * max(la.area_m2, lb.area_m2))
@@ -265,13 +283,15 @@ def _match(fa: _Features, fb: _Features) -> str | None:
         # Agencies repost the same ad, but units of one building often share a
         # copied description: a repost needs a near-identical text, the same
         # stated area and the same stated rent.
+        same_price = (la.rent is not None and la.rent == lb.rent) or (
+            la.sale_price is not None and la.sale_price == lb.sale_price
+        )
         if (
             similarity is not None
             and similarity >= TEXT_SAME_SITE_THRESHOLD
             and both_areas
             and area_a == area_b
-            and la.rent is not None
-            and la.rent == lb.rent
+            and same_price
         ):
             return f"same text {similarity:.2f}"
         return None

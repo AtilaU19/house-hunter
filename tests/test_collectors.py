@@ -8,8 +8,10 @@ address, listing code, agency or person appears here.
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -24,10 +26,12 @@ from househunter.collectors.base import (
     money,
     number,
     property_type,
+    slug,
     unlisted_fees,
 )
-from househunter.config import load_config
+from househunter.config import Tier, load_config
 from househunter.http import PoliteClient, RawResponse
+from househunter.models import Listing
 from househunter.state import StateStore
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -416,6 +420,7 @@ def aux_html(items, total, *, page_data=True, ld=True) -> str:
             ],
         }
         for it in items
+        if it.get("codigo")  # a banner has no listing in the JSON-LD
     ]
     ld_block = (
         '<script type="application/ld+json">' + json.dumps({"@graph": graph}) + "</script>"
@@ -687,8 +692,6 @@ def test_other_helpers():
 
 def two_sites():
     """The example configuration with the two sites the fake web answers for."""
-    from dataclasses import replace
-
     cfg = load_config(ROOT / "config" / "example.yaml")
     return replace(cfg, sources=("guarida", "auxiliadora"))
 
@@ -944,3 +947,365 @@ def test_collection_stores_a_default_point_as_unknown(tmp_path):
         stored = store.get("auxiliadora:5001")
     assert stored.lat is None and stored.lon is None
     assert stored.extra[OUTSIDE_KEY] == [-13.90108184065817, -50.713421874999995]
+
+
+# -- sale searches (buy mode) and neighborhoods: Auxiliadora ------------------------
+
+AUX_SITE = "https://www.auxiliadorapredial.com.br"
+
+
+def buy_search(**kw) -> Search:
+    return rent_search(mode="buy", **kw)
+
+
+def aux_sale(code: int, price: int, **over) -> dict:
+    """A sale result as the page data holds it: ``valor`` is the sale price, the
+    IPTU is printed without its period (0.13 is a placeholder, 750 a yearly sum)."""
+    item = aux_item(
+        code,
+        price,
+        negocio="venda",
+        link=f"{AUX_SITE}/imovel/venda/{5000 + code}/exemplo",
+        valores={
+            "valor": price,
+            "valorCondominio": 400,
+            "valorIptu": 750,
+            "valorTotal": price + 1150,
+        },
+    )
+    item.update(over)
+    return item
+
+
+def aux_by_path(inventory: dict[str, list], totals=None, *, block: str | None = None):
+    """Searches answered by their path, which holds the neighborhood. ``block``
+    names one path answered with HTTP 429."""
+    totals = totals or {}
+
+    def pages(url):
+        parts = urlsplit(url)
+        if block and parts.path == block:
+            return RawResponse(429, url, {}, b"")
+        q = {k: v[0] for k, v in parse_qs(parts.query).items()}
+        page = int(q.get("page", 1))
+        found = inventory.get(parts.path, [])
+        chunk = found[(page - 1) * 22 : page * 22]
+        return html_page(aux_html(chunk, totals.get(parts.path, len(found))))
+
+    return FakeSite(pages)
+
+
+def aux_paths(site) -> list[str]:
+    return [urlsplit(c).path for c in site.calls if "robots" not in c]
+
+
+def test_auxiliadora_sale_search_reads_sale_prices_and_no_rent():
+    site = aux_by_path(
+        {"/comprar/residencial/cidade-exemplo": [aux_sale(1, 300000), aux_sale(2, 450000)]}
+    )
+    result = aux.AuxiliadoraCollector().collect(site.client(), buy_search())
+    assert result.complete, result.note
+    assert result.reported_total == 2 and len(result.listings) == 2
+    for listing in result.listings:
+        assert listing.rent is None and listing.sale_price in (300000, 450000)
+        assert listing.condo_fee == 400
+        assert listing.property_tax is None and listing.other_fees is None
+        assert listing.extra["property_tax_stated"] == 750
+        assert "total_reported" not in listing.extra
+        assert listing.url.startswith(f"{AUX_SITE}/imovel/venda/")
+    assert aux_paths(site) == ["/comprar/residencial/cidade-exemplo"]
+
+
+def test_auxiliadora_sale_url_without_a_link_is_the_sale_address():
+    listing = aux.from_page_data(aux_sale(3, 300000, link=None), "buy")
+    assert listing.url == f"{AUX_SITE}/imovel/venda/5003"
+
+
+def test_auxiliadora_sale_zero_price_is_not_informed():
+    listing = aux.from_page_data(aux_sale(4, 0), "buy")
+    assert listing.sale_price is None
+    assert listing.extra["zero_reported"] == ["sale_price"]
+
+
+@pytest.mark.parametrize(
+    "printed, stated",
+    [(0.13, 0.13), (750, 750), (0, None), (None, None)],
+)
+def test_auxiliadora_sale_iptu_is_kept_only_as_stated(printed, stated):
+    listing = aux.from_page_data(
+        aux_sale(
+            5,
+            300000,
+            valores={"valor": 300000, "valorCondominio": 400, "valorIptu": printed},
+        ),
+        "buy",
+    )
+    assert listing.property_tax is None and listing.other_fees is None
+    assert listing.extra.get("property_tax_stated") == stated
+
+
+def test_auxiliadora_sale_listing_inside_a_rent_search_is_refused():
+    _, listings, problems = aux.parse_search_page(aux_html([aux_sale(1, 300000)], 1), "rent")
+    assert listings == []
+    assert problems == [
+        "skipped a result: CollectorError: result 5001 is a buy listing inside a rent search"
+    ]
+
+
+def test_auxiliadora_rent_listing_inside_a_sale_search_is_refused():
+    inventory = {
+        "/comprar/residencial/cidade-exemplo": [
+            aux_sale(1, 300000),
+            aux_item(2, 1800),  # no "negocio": the link says aluguel
+            aux_item(3, 1900, negocio="aluguel", link=f"{AUX_SITE}/imovel/aluguel/5003/x"),
+        ]
+    }
+    result = aux.AuxiliadoraCollector().collect(aux_by_path(inventory).client(), buy_search())
+    assert [x.source_id for x in result.listings] == ["5001"]
+    assert not result.complete
+    assert "result 5002 is a rent listing inside a buy search" in result.note
+    assert "result 5003 is a rent listing inside a buy search" in result.note
+
+
+def test_auxiliadora_kind_comes_from_the_link_when_negocio_is_absent():
+    link_only = aux_sale(6, 300000, negocio=None)
+    _, listings, problems = aux.parse_search_page(aux_html([link_only], 1), "buy")
+    assert problems == [] and listings[0].sale_price == 300000
+
+
+def test_auxiliadora_result_saying_neither_is_a_problem_in_a_sale_search():
+    unknown = aux_item(7, 1800, negocio=None, link=f"{AUX_SITE}/imovel/codigo/5007")
+    _, listings, problems = aux.parse_search_page(aux_html([unknown], 1), "buy")
+    assert listings == []
+    assert problems == [
+        "skipped a result: CollectorError: result 5007 does not say whether it is for sale or rent"
+    ]
+    # In a rent search the same result keeps the old behaviour: a rent.
+    _, listings, problems = aux.parse_search_page(aux_html([unknown], 1), "rent")
+    assert problems == [] and listings[0].rent == 1800
+
+
+def test_auxiliadora_json_ld_fallback_puts_a_sale_price_in_sale_price():
+    html = aux_html([aux_sale(1, 300000)], 1, page_data=False)
+    _, listings, problems = aux.parse_search_page(html, "buy")
+    assert problems == []
+    (listing,) = listings
+    assert listing.sale_price == 300000 and listing.rent is None
+    assert listing.url == f"{AUX_SITE}/imovel/venda/5001/exemplo"
+
+
+def test_auxiliadora_json_ld_rent_inside_a_sale_search_is_refused():
+    html = aux_html([aux_item(1, 1800)], 1, page_data=False)
+    _, listings, problems = aux.parse_search_page(html, "buy")
+    assert listings == []
+    assert problems == [
+        "skipped a result: CollectorError: result 5001 is a rent listing inside a buy search"
+    ]
+
+
+def test_auxiliadora_banner_is_skipped_without_a_problem():
+    banner = {"codigo": None, "negocio": None, "urlBanner": f"{AUX_SITE}/seja-um-corretor"}
+    html = aux_html([aux_sale(1, 300000), banner, aux_sale(2, 310000)], 2)
+    total, listings, problems = aux.parse_search_page(html, "buy")
+    assert problems == [] and total == 2
+    assert [x.source_id for x in listings] == ["5001", "5002"]
+    site = aux_by_path(
+        {"/comprar/residencial/cidade-exemplo": [aux_sale(1, 300000), banner, aux_sale(2, 310000)]},
+        totals={"/comprar/residencial/cidade-exemplo": 2},  # the banner is not a listing
+    )
+    result = aux.AuxiliadoraCollector().collect(site.client(), buy_search())
+    assert result.complete and result.note == ""
+
+
+def test_auxiliadora_object_with_neither_code_nor_banner_is_a_problem():
+    stray = {"titulo": "sem codigo", "negocio": "venda", "urlBanner": None}
+    _, listings, problems = aux.parse_search_page(aux_html([aux_sale(1, 300000), stray], 2), "buy")
+    assert [x.source_id for x in listings] == ["5001"]
+    assert problems == ["skipped a result: CollectorError: a result without code"]
+
+
+def test_auxiliadora_neighborhood_searches_each_have_their_own_total():
+    search = buy_search(neighborhoods=("Bairro Exemplo", "Vila Exemplo"))
+    site = aux_by_path(
+        {
+            "/comprar/residencial/cidade-exemplo+bairro-exemplo": [
+                aux_sale(1, 300000),
+                aux_sale(2, 310000),
+            ],
+            "/comprar/residencial/cidade-exemplo+vila-exemplo": [aux_sale(3, 320000)],
+        }
+    )
+    result = aux.AuxiliadoraCollector().collect(site.client(), search)
+    assert result.complete, result.note
+    assert sorted(x.source_id for x in result.listings) == ["5001", "5002", "5003"]
+    assert result.reported_total == 3
+    assert aux_paths(site) == [
+        "/comprar/residencial/cidade-exemplo+bairro-exemplo",
+        "/comprar/residencial/cidade-exemplo+vila-exemplo",
+    ]
+
+
+def test_auxiliadora_neighborhood_short_of_its_total_is_named():
+    search = buy_search(neighborhoods=("Bairro Exemplo", "Vila Exemplo"))
+    site = aux_by_path(
+        {
+            "/comprar/residencial/cidade-exemplo+bairro-exemplo": [aux_sale(1, 300000)],
+            "/comprar/residencial/cidade-exemplo+vila-exemplo": [aux_sale(3, 320000)],
+        },
+        totals={"/comprar/residencial/cidade-exemplo+vila-exemplo": 2},
+    )
+    result = aux.AuxiliadoraCollector().collect(site.client(), search)
+    assert not result.complete
+    assert result.note == "all types in Vila Exemplo: read 1 of 2 listings"
+
+
+def test_auxiliadora_block_in_the_second_neighborhood_stops_the_rest():
+    search = buy_search(neighborhoods=("Bairro Exemplo", "Vila Exemplo", "Terceiro Exemplo"))
+    site = aux_by_path(
+        {"/comprar/residencial/cidade-exemplo+bairro-exemplo": [aux_sale(1, 300000)]},
+        block="/comprar/residencial/cidade-exemplo+vila-exemplo",
+    )
+    result = aux.AuxiliadoraCollector().collect(site.client(), search)
+    assert not result.complete
+    assert "all types in Vila Exemplo: stopped on page 1" in result.note
+    assert [x.source_id for x in result.listings] == ["5001"]  # kept, not complete
+    assert aux_paths(site) == [
+        "/comprar/residencial/cidade-exemplo+bairro-exemplo",
+        "/comprar/residencial/cidade-exemplo+vila-exemplo",
+    ]  # the third neighborhood never ran
+
+
+def test_auxiliadora_rent_search_can_be_limited_to_neighborhoods_too():
+    site = aux_by_path({"/alugar/residencial/cidade-exemplo+bairro-exemplo": [aux_item(1, 1800)]})
+    result = aux.AuxiliadoraCollector().collect(
+        site.client(), rent_search(neighborhoods=("Bairro Exemplo",))
+    )
+    assert result.complete and len(result.listings) == 1
+    assert aux_paths(site) == ["/alugar/residencial/cidade-exemplo+bairro-exemplo"]
+
+
+def test_auxiliadora_without_neighborhoods_is_one_city_wide_sale_search():
+    site = aux_by_path({"/comprar/residencial/cidade-exemplo": [aux_sale(1, 300000)]})
+    aux.AuxiliadoraCollector().collect(site.client(), buy_search())
+    urls = [c for c in site.calls if "robots" not in c]
+    assert len(urls) == 1 and "+" not in urlsplit(urls[0]).path
+
+
+def test_auxiliadora_types_times_neighborhoods_are_each_one_search():
+    site = FakeSite(lambda url: html_page(aux_html([], 0)))
+    search = buy_search(
+        property_types=("penthouse", "studio"),
+        neighborhoods=("Bairro Exemplo", "Vila Exemplo"),
+    )
+    result = aux.AuxiliadoraCollector().collect(site.client(), search)
+    assert result.complete and result.reported_total == 0
+    requested = [
+        (parse_qs(urlsplit(c).query).get("tipoImovel"), urlsplit(c).path)
+        for c in site.calls
+        if "robots" not in c
+    ]
+    assert requested == [
+        (["cobertura"], "/comprar/residencial/cidade-exemplo+bairro-exemplo"),
+        (["cobertura"], "/comprar/residencial/cidade-exemplo+vila-exemplo"),
+        (["kitnet-jk"], "/comprar/residencial/cidade-exemplo+bairro-exemplo"),
+        (["kitnet-jk"], "/comprar/residencial/cidade-exemplo+vila-exemplo"),
+    ]
+
+
+def test_auxiliadora_sale_search_url_carries_the_neighborhood_slug():
+    search = buy_search(settings={"location": "cidade-exemplo"})
+    assert aux.search_url(search, 1, None, "Mont'Serrat") == (
+        f"{AUX_SITE}/comprar/residencial/cidade-exemplo+mont-serrat?quartos=2&valorMax=2500"
+    )
+    assert aux.search_url(search, 2, None, "Mont'Serrat").endswith(
+        "+mont-serrat?quartos=2&valorMax=2500&page=2"
+    )
+
+
+def test_auxiliadora_sale_listing_page_fills_sale_price_never_rent():
+    item = aux_sale(1, 300000)
+    obj = dict(item, caracteristicaImovel=[{"slug": "sacada", "valor": 1}], descricao="Texto.")
+    stream = "0:" + json.dumps({"page": obj}) + "\n"
+    html = (
+        f"<html><body><script>self.__next_f.push([1,{json.dumps(stream)}])</script></body></html>"
+    )
+    page = aux.parse_listing_page(html, "5001")
+    assert page.page_code == "5001" and page.site_features == ("sacada",)
+    assert page.listing.sale_price == 300000 and page.listing.rent is None
+    assert page.listing.property_tax is None
+    assert page.listing.extra["property_tax_stated"] == 750
+
+
+def test_auxiliadora_read_of_a_sale_listing_keeps_the_price_as_sale():
+    obj = dict(aux_sale(1, 300000), caracteristicaImovel=[], descricao="Texto.")
+    stream = "0:" + json.dumps({"page": obj}) + "\n"
+    html = (
+        f"<html><body><script>self.__next_f.push([1,{json.dumps(stream)}])</script></body></html>"
+    )
+    site = FakeSite(lambda url: html_page(html))
+    listing = Listing(source="auxiliadora", source_id="5001", url=f"{AUX_SITE}/imovel/venda/5001")
+    page = aux.AuxiliadoraCollector().read(site.client(), listing)
+    assert page.page_code == "5001"
+    assert page.listing.sale_price == 300000 and page.listing.rent is None
+
+
+# -- neighborhood names and the search's configuration ------------------------------
+
+
+@pytest.mark.parametrize(
+    "name, expected",
+    [
+        ("Mont'Serrat", "mont-serrat"),
+        ("Setor Novo Exemplo", "setor-novo-exemplo"),
+        ("Três Figueiras", "tres-figueiras"),
+        ("  Setor   Histórico ", "setor-historico"),
+        ("Vila-Exemplo (norte)", "vila-exemplo-norte"),
+        ("Ñandú", "nandu"),
+        ("", ""),
+    ],
+)
+def test_slug_removes_accents_and_joins_words_with_hyphens(name, expected):
+    assert slug(name) == expected
+
+
+def search_config(tiers, only=True, mode="rent"):
+    """The example configuration with the tiers given (the flag is read by name,
+    so a configuration without it counts as off)."""
+    base = load_config(ROOT / "config" / "example.yaml")
+    values = dict(mode=mode, filters=base.filters, region=base.region, tiers=tiers)
+    if only is not None:
+        values["only_listed_neighborhoods"] = only
+    return SimpleNamespace(**values)
+
+
+def test_search_neighborhoods_are_every_tier_name_once_in_order():
+    tiers = (
+        Tier("P1", neighborhoods=("Bairro Exemplo", "Mont'Serrat")),
+        Tier("P2", neighborhoods=("Mont'Serrat", "Vila Exemplo")),
+    )
+    search = Search.from_config(search_config(tiers), "auxiliadora")
+    assert search.neighborhoods == ("Bairro Exemplo", "Mont'Serrat", "Vila Exemplo")
+
+
+def test_search_neighborhoods_are_empty_with_a_catch_all_tier():
+    tiers = (Tier("P1", neighborhoods=("Bairro Exemplo",)), Tier("P3"))
+    assert Search.from_config(search_config(tiers), "auxiliadora").neighborhoods == ()
+
+
+def test_search_neighborhoods_are_empty_for_a_place_tier():
+    tiers = (Tier("P1", neighborhoods=("Bairro Exemplo",)), Tier("P2", near_place="Centro"))
+    assert Search.from_config(search_config(tiers), "auxiliadora").neighborhoods == ()
+
+
+def test_search_neighborhoods_need_the_flag_and_a_missing_flag_is_off():
+    tiers = (Tier("P1", neighborhoods=("Bairro Exemplo",)),)
+    assert Search.from_config(search_config(tiers, only=False), "auxiliadora").neighborhoods == ()
+    assert Search.from_config(search_config(tiers, only=None), "auxiliadora").neighborhoods == ()
+    cfg = load_config(ROOT / "config" / "example.yaml")
+    assert Search.from_config(cfg, "auxiliadora").neighborhoods == ()
+
+
+def test_search_carries_the_mode_of_the_configuration():
+    tiers = (Tier("P1", neighborhoods=("Bairro Exemplo",)),)
+    search = Search.from_config(search_config(tiers, mode="buy"), "auxiliadora")
+    assert search.mode == "buy" and search.neighborhoods == ("Bairro Exemplo",)

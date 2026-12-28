@@ -353,3 +353,42 @@ def test_a_bridge_never_joins_different_bedrooms_through_unknowns():
     )
     groups = group([Item(x), Item(y), Item(z)])
     assert not any({"a:1", "c:1"} <= set(g.keys) for g in groups)
+
+
+# --- sale prices (buy searches) -------------------------------------------------
+
+
+def test_sale_prices_agree_within_the_rent_tolerance_across_sites():
+    # Same building and area, no rents. 15 % of 400 000 is 60 000.
+    fields = dict(street="Rua Exemplo", number="120", lat=LAT, lon=LON, area_m2=61, bedrooms=2)
+    a = item(source="alpha", sid="1", sale_price=400000, **fields)
+    close = item(source="beta", sid="9", sale_price=340000, **fields)  # 60 000 apart: agrees
+    far = item(source="beta", sid="8", sale_price=300000, **fields)  # 100 000 apart: conflicts
+    assert same_property(a, close) == "same building, area 61/61 m²"
+    assert same_property(a, far) is None
+
+
+def test_a_repost_on_one_site_needs_the_same_sale_price():
+    fields = dict(street="Rua Exemplo", number="120", lat=LAT, lon=LON, area_m2=61, bedrooms=2)
+    a = item(TEXT, source="alpha", sid="1", sale_price=400000, **fields)
+    same = item(TEXT, source="alpha", sid="2", sale_price=400000, **fields)
+    other = item(TEXT, source="alpha", sid="3", sale_price=390000, **fields)
+    (only,) = group([a, same])
+    assert only.reasons == ("same text 1.00",)
+    assert same_property(a, other) is None
+
+
+def test_a_repost_with_equal_rent_still_joins_without_sale_prices():
+    fields = dict(street="Rua Exemplo", number="120", lat=LAT, lon=LON, area_m2=61, bedrooms=2)
+    a = item(TEXT, source="alpha", sid="1", rent=1800, **fields)
+    b = item(TEXT, source="alpha", sid="2", rent=1800, **fields)
+    assert same_property(a, b) == "same text 1.00"
+
+
+def test_an_ad_for_rent_never_joins_an_ad_for_sale():
+    # A rent page imported into a purchase search keeps its price only in extra.
+    sale = item(source="alpha", sid="1", sale_price=400000.0, area_m2=70.0, lat=LAT, lon=LON)
+    same = dict(source="beta", sid="2", area_m2=70.0, lat=LAT, lon=LON)
+    rent = item(**same, extra={"price_other_kind": {"rent": 2500.0}})
+    assert same_property(sale, rent) is None
+    assert same_property(sale, item(**same)) is not None  # no price at all still joins

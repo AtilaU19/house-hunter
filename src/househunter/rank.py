@@ -19,6 +19,7 @@ from typing import Any
 from househunter.config import Config
 from househunter.dedup_step import run_dedup
 from househunter.models import Listing
+from househunter.places import name_key
 from househunter.read import current, measured
 from househunter.scoring import Candidate, ScoreResult, evaluate
 from househunter.state import StateStore
@@ -47,6 +48,18 @@ def price_references(listings: list[tuple[Listing, str | None]], mode: str) -> d
         for place, values in by_place.items()
         if len(values) >= MIN_REFERENCE_SAMPLES
     }
+
+
+def sales_references(store: StateStore, neighborhoods: set[str]) -> dict[str, float]:
+    """R$/m² from the stored real-sale references, keyed by the official name of
+    each neighborhood (matched by name_key, so accents and abbreviations do not matter)."""
+    stored = store.price_references()
+    out: dict[str, float] = {}
+    for name in neighborhoods:
+        ref = stored.get(name_key(name))
+        if ref is not None:
+            out[name] = ref["price_per_m2"]
+    return out
 
 
 def candidate(
@@ -133,15 +146,21 @@ def known(cfg: Config, store: StateStore) -> Known:
     grouped = {k for g in groups for k in g["keys"]}
     # Listings collected after the last dedup are properties of their own.
     groups += [{"id": k, "keys": [k], "building": k} for k in sorted(set(listings) - grouped)]
-    # One sample per property: the same flat listed on three sites counts once.
-    references = price_references(
-        [
-            (merged[k], (locations[k] or {}).get("neighborhood"))
-            for k in (next((m for m in g["keys"] if m in merged), None) for g in groups)
-            if k is not None
-        ],
-        cfg.mode,
-    )
+    if cfg.price_reference.source == "sales":
+        references = sales_references(
+            store,
+            {loc["neighborhood"] for loc in locations.values() if loc and loc["neighborhood"]},
+        )
+    else:
+        # One sample per property: the same flat listed on three sites counts once.
+        references = price_references(
+            [
+                (merged[k], (locations[k] or {}).get("neighborhood"))
+                for k in (next((m for m in g["keys"] if m in merged), None) for g in groups)
+                if k is not None
+            ],
+            cfg.mode,
+        )
     return Known(
         listings=merged,
         details=details,
@@ -223,6 +242,7 @@ def run_score(
     own_store = store is None
     store = store or StateStore(cfg.data_dir / "state.sqlite")
     try:
+        store.claim_mode(cfg.mode)
         grouped = {k for g in store.groups() for k in g["keys"]}
         if any(x.key not in grouped for x in store.active()):
             # New listings would escape the per-building limit: group them first.
@@ -248,6 +268,9 @@ def run_score(
                         "monthly_total": r.result.monthly_total,
                         "total_complete": r.result.total_complete,
                         "access_km": r.result.access_km,
+                        "price_per_m2": r.result.price_per_m2,
+                        "reference_per_m2": r.result.reference_per_m2,
+                        "discount": r.result.discount,
                     },
                 }
                 for position, r in enumerate(ranked, 1)

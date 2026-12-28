@@ -270,3 +270,12 @@ def test_flood_disabled_measures_nothing(tmp_path):
     with StateStore(tmp_path / "s.sqlite") as store:
         run_flood(cfg, client=no_network(), store=store, report=said.append)
     assert said == ["flood.enabled is false: flood distances not measured"]
+
+
+def test_name_key_joins_spelling_variants_without_spaces():
+    # Words are joined without spaces after abbreviation expansion, so every
+    # spelling of one neighborhood is one key.
+    assert name_key("Mont'Serrat") == name_key("Mont Serrat") == name_key("MONTSERRAT")
+    assert name_key("Mont'Serrat") == "montserrat"
+    assert name_key("CEL. APARICIO BORGES") == "coronelaparicioborges"
+    assert name_key("Vila Ipanema") != name_key("Vila Ipiranga")

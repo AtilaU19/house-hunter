@@ -41,8 +41,9 @@ def test_example_config_is_valid():
 
 
 def test_example_config_carries_no_personal_output():
-    # The example is published; sheet ids belong in config/local.yaml only.
-    assert load_config(EXAMPLE).output.google_sheet_id is None
+    # The examples are published; sheet ids belong in config/local*.yaml only.
+    for path in (EXAMPLE, ROOT / "config" / "example-buy.yaml"):
+        assert load_config(path).output.google_sheet_id is None, path.name
 
 
 def test_local_config_and_data_are_git_ignored():
@@ -79,6 +80,7 @@ def test_buy_requires_price_and_buy_criteria(tmp_path):
 def test_valid_buy_config(tmp_path):
     d = example()
     d["search"]["mode"] = "buy"
+    del d["filters"]["max_monthly_total"]
     d["filters"].update(max_price=400000, max_price_with_parking=450000, max_condo_fee=600)
     d["filters"]["min_area_m2_by_bedrooms"] = {1: 35}
     d["scoring"]["weights"] = {

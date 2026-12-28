@@ -192,11 +192,11 @@ def search_html(rows, pages=()) -> str:
 # -- listing page builder -------------------------------------------------------
 
 
-def listing_html(code="9001", *, with_other_blocks=True) -> str:
+def listing_html(code="9001", *, with_other_blocks=True, kind="locacao") -> str:
     listing_ld = {
         "@type": "RealEstateListing",
         "identifier": code,
-        "url": LISTING_URL.format(code=code),
+        "url": f"https://www.leindecker.com.br/imovel/{kind}/apartamento-exemplo_{code}/",
         "name": "Apartamento para alugar com 70m², 2 dormitórios",
         "description": "Apartamento claro com vista.<br>Sol da manhã &amp; vista.",
         "address": {"streetAddress": "Bairro Exemplo", "addressLocality": "Cidade Exemplo"},
@@ -492,12 +492,12 @@ def test_empty_category_without_a_total_names_the_category():
     assert "duplex: no listing and no total on the first page" in result.note
 
 
-def test_collect_buy_mode_is_a_note_and_no_request():
+def test_collect_unsupported_mode_is_a_note_and_no_request():
     site = paged_site({1: [row("9601")]})
-    result = ld.LeindeckerCollector().collect(site.client(), rent_search(mode="buy"))
+    result = ld.LeindeckerCollector().collect(site.client(), rent_search(mode="lease"))
     assert result.listings == []
     assert result.complete is False
-    assert "only rent searches" in result.note
+    assert "only rent and buy searches" in result.note
     assert site.page_calls() == []
 
 
@@ -704,3 +704,156 @@ def test_the_total_bounds_the_last_page():
     result = ld.LeindeckerCollector().collect(site.client(), rent_search())
     # 2 listings fit one page (+1 for overlap): at most 2 pages, not 59.
     assert len(apartment_calls(site)) <= 2 and result.complete
+
+
+# -- sale searches (buy mode) -------------------------------------------------------
+
+BUY_BASE = (
+    "https://www.leindecker.com.br/busca/finalidade/comprar/cidade/cidade-exemplo/categorias/"
+)
+SALE_URL = "https://www.leindecker.com.br/imovel/venda/apartamento-exemplo_{code}/"
+
+
+def buy_search(**kw) -> Search:
+    return rent_search(mode="buy", **kw)
+
+
+def sale_row(code, **kw) -> str:
+    """A card whose link is a sale listing."""
+    card = article(code, href=SALE_URL.format(code=code), **kw)
+    return "3e:" + json.dumps(el("li", {"children": card}, code))
+
+
+def test_search_url_for_sale_uses_the_comprar_path():
+    assert ld.search_url(buy_search(), 1, "apartamentos") == BUY_BASE + "apartamentos/"
+    assert ld.search_url(buy_search(), 2, "duplex") == BUY_BASE + "duplex/pagina/2/"
+
+
+def test_sale_cards_carry_their_price_as_sale_price():
+    rows = [sale_row("9101", price="R$ 400.000")]
+    listings, _, problems, _total = ld.parse_search_page(search_html(rows), "buy")
+    assert problems == []
+    (item,) = listings
+    assert item.url == SALE_URL.format(code="9101")
+    assert item.sale_price == 400000.0 and item.rent is None
+    assert item.extra == {}
+
+
+def test_a_rent_listing_inside_a_sale_search_is_refused():
+    rows = [row("9102"), sale_row("9103")]
+    listings, _, problems, _total = ld.parse_search_page(search_html(rows), "buy")
+    assert [item.source_id for item in listings] == ["9103"]
+    assert problems == [
+        "skipped a result: CollectorError: result 9102 is a rent listing inside a buy search"
+    ]
+
+
+def test_a_sale_listing_inside_a_rent_search_is_refused():
+    rows = [sale_row("9104")]
+    listings, _, problems, _total = ld.parse_search_page(search_html(rows), "rent")
+    assert listings == []
+    assert problems == [
+        "skipped a result: CollectorError: result 9104 is a buy listing inside a rent search"
+    ]
+
+
+def test_a_card_whose_url_says_neither_kind_is_a_problem():
+    href = "https://www.leindecker.com.br/imovel/outro/apartamento-exemplo_9105/"
+    rows = [row("9105", href=href)]
+    listings, _, problems, _total = ld.parse_search_page(search_html(rows), "buy")
+    assert listings == []
+    assert problems == [
+        "skipped a result: CollectorError: result 9105 does not say whether it is for sale or rent"
+    ]
+
+
+def test_sale_search_reads_the_buy_path_and_refuses_rent_cards():
+    def pages(url):
+        if url.endswith("/robots.txt"):
+            return response(url, 404, "")
+        if category(url) != "apartamentos":
+            return response(url, 200, search_html([title_row(0)]))
+        return response(url, 200, search_html([title_row(2), sale_row("9111"), row("9112")]))
+
+    site = FakeSite(pages)
+    result = ld.LeindeckerCollector().collect(site.client(), buy_search())
+    assert [item.source_id for item in result.listings] == ["9111"]
+    assert result.listings[0].sale_price == 2249.0 and result.listings[0].rent is None
+    assert result.complete is False
+    assert "result 9112 is a rent listing inside a buy search" in result.note
+    assert "apartamentos: read 1 of 2 listings" in result.note
+    assert all(url.startswith(BUY_BASE) for url in site.page_calls())
+
+
+def test_search_url_narrowed_to_a_neighborhood():
+    base = "https://www.leindecker.com.br/busca/finalidade/comprar/cidade/cidade-exemplo/"
+    url = ld.search_url(buy_search(), 1, "apartamentos", "Vila D'Exemplo")
+    assert url == base + "bairros/vila-d-exemplo/categorias/apartamentos/"
+    url = ld.search_url(buy_search(), 2, "apartamentos", "Vila D'Exemplo")
+    assert url == base + "bairros/vila-d-exemplo/categorias/apartamentos/pagina/2/"
+
+
+def neighborhood_site(answers):
+    """Answers by (neighborhood slug, category): rows, or a status other than 200.
+    What is not listed is an empty search."""
+
+    def pages(url):
+        if url.endswith("/robots.txt"):
+            return response(url, 404, "")
+        place = url.split("/bairros/")[1].split("/")[0]
+        answer = answers.get((place, category(url)), [title_row(0)])
+        if isinstance(answer, int):
+            return response(url, answer, "")
+        return response(url, 200, search_html(answer))
+
+    return FakeSite(pages)
+
+
+def test_each_neighborhood_is_a_search_with_its_own_total():
+    site = neighborhood_site(
+        {
+            ("bairro-exemplo", "apartamentos"): [title_row(1), sale_row("9121")],
+            ("vila-exemplo", "apartamentos"): [title_row(3), sale_row("9122"), sale_row("9123")],
+        }
+    )
+    search = buy_search(neighborhoods=("Bairro Exemplo", "Vila Exemplo"))
+    result = ld.LeindeckerCollector().collect(site.client(), search)
+    assert [item.source_id for item in result.listings] == ["9121", "9122", "9123"]
+    assert len(site.page_calls()) == 4  # two categories in two neighborhoods
+    assert result.reported_total == 4 and result.complete is False
+    assert result.note == "apartamentos in Vila Exemplo: read 2 of 3 listings"
+
+
+def test_a_block_in_one_neighborhood_stops_the_site():
+    site = neighborhood_site(
+        {
+            ("bairro-exemplo", "apartamentos"): [title_row(1), sale_row("9121")],
+            ("vila-exemplo", "apartamentos"): 429,
+        }
+    )
+    search = buy_search(neighborhoods=("Bairro Exemplo", "Vila Exemplo", "Outra Vila"))
+    result = ld.LeindeckerCollector().collect(site.client(), search)
+    assert [item.source_id for item in result.listings] == ["9121"]
+    assert len(site.page_calls()) == 2 and result.complete is False
+    assert result.note.startswith("apartamentos in Vila Exemplo: stopped on page 1")
+
+
+def test_sale_listing_page_fills_sale_price_and_never_rent():
+    page = ld.parse_listing_page(listing_html("9001", kind="venda"), "9001")
+    assert page.listing.sale_price == 2249.0 and page.listing.rent is None
+    assert page.listing.url == SALE_URL.format(code="9001")
+    assert page.page_code == "9001"
+
+
+def test_sale_listing_read_keeps_the_price_as_sale():
+    site = read_site(200, listing_html("9001", kind="venda"))
+    sale = Listing(source="leindecker", source_id="9001", url=SALE_URL.format(code="9001"))
+    page = ld.LeindeckerCollector().read(site.client(), sale)
+    assert page.listing.sale_price == 2249.0 and page.listing.rent is None
+
+
+def test_sale_listing_zero_price_is_not_informed():
+    html = listing_html("9002", kind="venda").replace('"price": 2249', '"price": 0')
+    page = ld.parse_listing_page(html, "9002")
+    assert page.listing.sale_price is None and page.listing.rent is None
+    assert page.listing.extra == {"zero_reported": ["sale_price"]}

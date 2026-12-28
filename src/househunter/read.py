@@ -158,6 +158,11 @@ def current(
         )
         if getattr(listing, name) is None and getattr(page, name) is not None
     }
+    # An ad is for rent or for sale: a page never adds the other kind of price.
+    if listing.sale_price is not None:
+        changes.pop("rent", None)
+    if listing.rent is not None:
+        changes.pop("sale_price", None)
     if (
         listing.lat is None
         and not page.extra.get(APPROXIMATE_KEY)
@@ -187,6 +192,7 @@ def run_read(
     cutoff = (now() - timedelta(days=cfg.read_refresh_days)).astimezone(timezone.utc)
     outcomes: list[ReadOutcome] = []
     try:
+        store.claim_mode(cfg.mode)
         for source in chosen:
             outcome = ReadOutcome(source)
             try:

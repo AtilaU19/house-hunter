@@ -40,13 +40,15 @@ _ABBREVIATIONS = {
 
 
 def name_key(name: str) -> str:
-    """How neighborhood names are compared: case, accents, spaces, dots and
-    common abbreviations do not matter ("CEL. APARICIO BORGES" equals
-    "Coronel Aparício Borges")."""
+    """How neighborhood names are compared: case, accents, spaces, apostrophes,
+    dots and common abbreviations do not matter. "CEL. APARICIO BORGES" equals
+    "Coronel Aparício Borges"; "Mont'Serrat", "Mont Serrat" and "MONTSERRAT" are
+    the same key. The words are joined without spaces after expansion, so the
+    key is only ever compared, never shown."""
     plain = unicodedata.normalize("NFKD", name)
     plain = "".join(c for c in plain if not unicodedata.combining(c)).casefold()
     words = re.findall(r"[a-z0-9]+", plain)
-    return " ".join(_ABBREVIATIONS.get(w, w) for w in words)
+    return "".join(_ABBREVIATIONS.get(w, w) for w in words)
 
 
 def display_name(name: str) -> str:
@@ -60,7 +62,8 @@ def display_name(name: str) -> str:
 
 
 def layers_dir(cfg: Config) -> Path:
-    return cfg.data_dir / "layers"
+    """Where the public layers live: the configured folder, else data_dir/layers."""
+    return cfg.layers_dir if cfg.layers_dir is not None else cfg.data_dir / "layers"
 
 
 def neighborhoods_file(cfg: Config) -> Path:
