@@ -276,7 +276,9 @@ listings brought by the [assisted import](#assisted-import).
 column names in `output.language` (`en` or `pt-BR`). Rows are matched by the ID
 column. House Hunter writes only its own columns: any other column (Status,
 visit notes, anything you add) is kept as it is, attached to its row, and a
-property that goes offline keeps its row, marked as offline. A tab that already
+property that goes offline keeps its row, marked as offline. When two rows turn
+out to be the same property, one goes on and the other stays with your notes,
+marked as repeated and pointing to it. A tab that already
 has data but no ID column was not written by House Hunter and is refused, so an
 existing sheet is never overwritten by mistake.
 

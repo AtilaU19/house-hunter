@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from househunter.config import load_config
+from househunter.dedup_step import run_dedup
 from househunter.models import Listing
 from househunter.rank import run_score
 from househunter.sheet import SheetError, google_session, run_sheet, write_google_sheet
@@ -50,12 +51,15 @@ def listing(sid, **kw):
 
 
 def scored_state(store, *listings, complete=False):
-    run = store.start_run("guarida")
-    for x in listings:
-        store.record(run, x)
-        store.save_location(x.key, x.lat, x.lon, "Cidade Baixa")
-        store.save_flood(x.key, {"observed_2024": 1000.0, "simulation_5_3m": 1000.0})
-    store.finish_run(run, complete=complete)
+    for source in sorted({x.source for x in listings}):
+        run = store.start_run(source)
+        for x in listings:
+            if x.source != source:
+                continue
+            store.record(run, x)
+            store.save_location(x.key, x.lat, x.lon, "Cidade Baixa")
+            store.save_flood(x.key, {"observed_2024": 1000.0, "simulation_5_3m": 1000.0})
+        store.finish_run(run, complete=complete)
 
 
 def by_id(table, column):
@@ -126,6 +130,42 @@ def test_a_listing_that_goes_offline_keeps_its_row_and_notes(tmp_path):
     after = read_xlsx(path, TAB)
     assert by_id(after, "Situação do anúncio")["guarida:2"] == "fora do ar"
     assert by_id(after, "Notas da visita")["guarida:2"] == "Ligar para o corretor"
+
+
+def test_a_property_found_to_be_a_duplicate_points_to_the_row_it_joined(tmp_path):
+    config = cfg(tmp_path, google_sheet_id="exemplo-id")
+    path = tmp_path / "out.xlsx"
+    fake = FakeSheets({})
+    quiet = dict(report=lambda _: None)
+
+    def other(sid, **kw):
+        return listing(sid, source="leindecker", url=f"https://example.org/{sid}", **kw)
+
+    elsewhere = other("2", street="Rua Inventada", lat=-30.05)
+    with StateStore(tmp_path / "s.sqlite") as store:
+        scored_state(store, listing("1"), listing("3"), elsewhere)
+        run_score(config, store=store, **quiet)
+        run_sheet(config, store=store, session=fake, **quiet)
+        table = read_xlsx(path, TAB)
+        table[0].append("Notas da visita")
+        for r in table[1:]:
+            r.extend([None] * (len(table[0]) - 1 - len(r)))
+            r.append("Boa luz" if r[0] == "leindecker:2" else None)
+        write_xlsx(path, {TAB: table})
+        # The other site corrects its address, and lists the third one too.
+        scored_state(store, other("2", number="101"), other("4", number="103"))
+        run_dedup(config, store=store, **quiet)
+        run_score(config, store=store, **quiet)
+        run_sheet(config, store=store, session=fake, **quiet)
+    for after in (read_xlsx(path, TAB), fake.tabs[TAB]):
+        assert set(by_id(after, "ID")) == {"guarida:1", "guarida:3", "leindecker:2"}  # no row for 4
+        status = by_id(after, "Situação do anúncio")
+        assert (status["guarida:1"], status["leindecker:2"]) == ("ativo", "repetido")
+        assert by_id(after, "Passa nos filtros")["leindecker:2"] == "Não"
+        assert by_id(after, "Posição")["leindecker:2"] == "N/I"
+        assert by_id(after, "Reprovado por")["leindecker:2"] == "mesmo imóvel que guarida:1"
+        assert by_id(after, "Aluguel / preço")["leindecker:2"] == 1500  # as last seen
+    assert by_id(read_xlsx(path, TAB), "Notas da visita")["leindecker:2"] == "Boa luz"
 
 
 def test_a_foreign_tab_is_never_touched(tmp_path):

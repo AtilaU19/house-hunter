@@ -34,6 +34,9 @@ NOT_INFORMED = {"en": "N/I", "pt-BR": "N/I"}
 YES_NO = {"en": ("Yes", "No"), "pt-BR": ("Sim", "Não")}
 ACTIVE = {"en": "active", "pt-BR": "ativo"}
 OFFLINE = {"en": "offline", "pt-BR": "fora do ar"}
+# A row whose property was found to be the same as the one in another row.
+REPEATED = {"en": "repeated", "pt-BR": "repetido"}
+SAME_AS = {"en": "same property as", "pt-BR": "mesmo imóvel que"}
 
 # Column ids and their names per language. Order = order of a new sheet.
 COLUMNS: list[tuple[str, str, str]] = [
@@ -269,6 +272,42 @@ def build_rows(cfg: Config, store: StateStore) -> list[dict[str, Any]]:
     return rows
 
 
+def joined_ids(store: StateStore) -> dict[str, str]:
+    """Listing -> ID of the property it is part of, when that is another listing.
+    Such a listing may have had a row of its own before the duplicate was found."""
+    return {
+        member: entry["group_id"]
+        for entry in store.results()
+        for member in entry["members"]
+        if member != entry["group_id"]
+    }
+
+
+def _repeated_rows(
+    cfg: Config, existing: list[list], rows: list[dict[str, Any]], joined: dict[str, str]
+) -> list[dict[str, Any]]:
+    """What to write in the rows of the tab whose property is now in another row:
+    no rank, not passing, and where the property is. The rest of the row stays."""
+    lang = cfg.output.language
+    at = column_index(existing[0], column_names(lang)["id"]) if existing else None
+    if at is None:
+        return []
+    written = {str(row["id"]) for row in rows}
+    in_tab = {str(row[at]).strip() for row in existing[1:] if at < len(row)}
+    return [
+        {
+            "id": key,
+            "position": _value(None, lang),
+            "score": _value(None, lang),
+            "passes": _value(False, lang),
+            "failures": f"{SAME_AS[lang]} {joined[key]}",
+            "listing_status": REPEATED[lang],
+        }
+        for key in sorted(in_tab - written)
+        if joined.get(key) in written
+    ]
+
+
 def _as_named(rows: list[dict[str, Any]], names: dict[str, str]) -> list[dict[str, Any]]:
     return [{names[cid]: v for cid, v in row.items()} for row in rows]
 
@@ -295,8 +334,14 @@ def _translate_header(existing: list[list], language: str) -> list[list]:
     return [header, *existing[1:]]
 
 
-def merged_table(cfg: Config, existing: list[list], rows: list[dict[str, Any]]) -> list[list]:
-    """The existing table updated with the rows; refuses a foreign tab."""
+def merged_table(
+    cfg: Config,
+    existing: list[list],
+    rows: list[dict[str, Any]],
+    joined: dict[str, str] | None = None,
+) -> list[list]:
+    """The existing table updated with the rows; refuses a foreign tab.
+    ``joined`` (see joined_ids) tells a repeated property from one offline."""
     names = column_names(cfg.output.language)
     existing = _translate_header(existing, cfg.output.language)
     if existing and any(cell not in (None, "") for row in existing for cell in row):
@@ -315,13 +360,15 @@ def merged_table(cfg: Config, existing: list[list], rows: list[dict[str, Any]]) 
         existing,
         [names[c[0]] for c in COLUMNS],
         names["id"],
-        _as_named(rows, names),
+        _as_named(rows + _repeated_rows(cfg, existing, rows, joined or {}), names),
         gone_column=names["listing_status"],
         gone_value=OFFLINE[cfg.output.language],
     )
 
 
-def write_xlsx_output(cfg: Config, rows: list[dict[str, Any]]) -> Path:
+def write_xlsx_output(
+    cfg: Config, rows: list[dict[str, Any]], joined: dict[str, str] | None = None
+) -> Path:
     path = Path(cfg.output.xlsx_path)
     existing: list[list] = []
     if path.exists():
@@ -335,7 +382,7 @@ def write_xlsx_output(cfg: Config, rows: list[dict[str, Any]]) -> Path:
                 "the file with values only). Move them to another file, keep your notes in "
                 "the Google Sheet, or set output.xlsx_path to a new file."
             )
-    table = merged_table(cfg, existing, rows)
+    table = merged_table(cfg, existing, rows, joined)
     link_index = {
         i
         for i, name in enumerate(table[0])
@@ -422,7 +469,9 @@ def _column_letter(index: int) -> str:
     return letters
 
 
-def write_google_sheet(cfg: Config, rows: list[dict[str, Any]], session: Any) -> int:
+def write_google_sheet(
+    cfg: Config, rows: list[dict[str, Any]], session: Any, joined: dict[str, str] | None = None
+) -> int:
     """Read the tab, merge, write House Hunter's columns. Returns the number of
     rows of the tab."""
     sheet_id = cfg.output.google_sheet_id
@@ -440,7 +489,7 @@ def write_google_sheet(cfg: Config, rows: list[dict[str, Any]], session: Any) ->
             "reading the tab",
         )
         existing = values.get("values", [])
-    table = merged_table(cfg, existing, rows)
+    table = merged_table(cfg, existing, rows, joined)
     if tab not in titles:
         _check(
             session.post(
@@ -501,14 +550,15 @@ def run_sheet(
     try:
         store.claim_mode(cfg.mode)
         rows = build_rows(cfg, store)
+        joined = joined_ids(store)
     finally:
         if own_store:
             store.close()
-    xlsx = write_xlsx_output(cfg, rows)
+    xlsx = write_xlsx_output(cfg, rows, joined)
     google = False
     if cfg.output.google_sheet_id:
         try:
-            write_google_sheet(cfg, rows, session or google_session(cfg))
+            write_google_sheet(cfg, rows, session or google_session(cfg), joined)
         except (SheetError, TableError):
             raise
         except Exception as exc:  # noqa: BLE001 - auth and transport errors of google-auth

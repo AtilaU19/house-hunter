@@ -282,7 +282,9 @@ nomes das colunas em `output.language` (`en` ou `pt-BR`). As linhas são
 casadas pela coluna ID. O Caçador de Casas grava só as colunas dele: qualquer
 outra coluna (Status, notas da visita, o que você acrescentar) fica como está,
 presa à sua linha, e um imóvel que sai do ar mantém a linha, marcado como fora
-do ar. Uma aba que já tem dados mas não tem a coluna ID não foi escrita pelo
+do ar. Quando se descobre que duas linhas são o mesmo imóvel, uma continua e a
+outra fica com as suas notas, marcada como repetida e apontando para ela. Uma
+aba que já tem dados mas não tem a coluna ID não foi escrita pelo
 Caçador de Casas e é recusada, então uma planilha existente nunca é
 sobrescrita por engano.
 
