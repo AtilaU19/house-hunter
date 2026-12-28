@@ -517,7 +517,7 @@ def test_truncated_download_is_rejected(tmp_path, monkeypatch):
         def __exit__(self, *exc):
             return False
 
-        def read(self, n=-1):
+        def read1(self, n=-1):
             return self.chunks.pop() if self.chunks else b""
 
     monkeypatch.setattr(hh_http._OPENER, "open", lambda *a, **k: Short())
@@ -531,3 +531,148 @@ def test_download_into_an_unwritable_place_is_a_fetch_error(tmp_path):
     c = client(web, downloader=fake_downloader({"https://a.org/f": b"data"}))
     with pytest.raises(FetchError, match="cannot write"):
         c.download("https://a.org/f", tmp_path / "layers" / "f")
+
+
+DROPPED = TimeoutError("timed out")
+
+
+class DroppingServer:
+    """Serves ``body`` through the real downloader, dropping each connection
+    after ``cut`` bytes; honors Range (and If-Range) unless told otherwise."""
+
+    def __init__(self, body, cut, *, ranges=True, etag='"v1"', error=DROPPED):
+        self.body, self.cut, self.ranges = body, cut, ranges
+        self.etag, self.error = etag, error
+        self.asked: list[str | None] = []
+
+    def open(self, request, timeout):
+        asked = request.get_header("Range")
+        self.asked.append(asked)
+        start = 0
+        if asked and self.ranges and request.get_header("If-range") in (None, self.etag):
+            start = int(asked.removeprefix("bytes=").rstrip("-"))
+        return _Reply(self, start, partial=start > 0)
+
+
+class _Reply:
+    def __init__(self, server, start, *, partial):
+        body = server.body
+        self.status = 206 if partial else 200
+        self.headers = {"Content-Length": str(len(body) - start)}
+        if server.etag:
+            self.headers["ETag"] = server.etag
+        if partial:
+            self.headers["Content-Range"] = f"bytes {start}-{len(body) - 1}/{len(body)}"
+        self.data = body[start : start + server.cut]
+        self.cut_short = start + server.cut < len(body)
+        self.error = server.error
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read1(self, n=-1):
+        data, self.data = self.data, b""
+        if not data and self.cut_short and self.error:
+            raise self.error
+        return data
+
+
+def dropping_client(monkeypatch, server, **kw):
+    from househunter import http as hh_http
+
+    monkeypatch.setattr(hh_http._OPENER, "open", server.open)
+    web = FakeWeb({"https://a.org/robots.txt": ROBOTS_OK})
+    return client(web, **kw), web
+
+
+@pytest.mark.parametrize("error", [TimeoutError("timed out"), None])
+def test_a_dropped_download_resumes_where_it_stopped(tmp_path, monkeypatch, error):
+    server = DroppingServer(bytes(range(250)), 100, error=error)
+    c, web = dropping_client(monkeypatch, server)
+    path = c.download("https://a.org/f", tmp_path / "f")
+    assert path.read_bytes() == server.body
+    assert server.asked == [None, "bytes=100-", "bytes=200-"]
+    assert c.requests_made("a.org") == 4  # robots.txt and three paced requests
+    assert len(web.slept) == 3 and not list(tmp_path.glob("*.part"))
+
+
+def test_a_server_without_ranges_does_not_loop(tmp_path, monkeypatch):
+    server = DroppingServer(bytes(range(250)), 100, ranges=False)
+    c, _ = dropping_client(monkeypatch, server)
+    with pytest.raises(FetchError, match="after 100 of 250 bytes"):
+        c.download("https://a.org/f", tmp_path / "f")
+    assert len(server.asked) == 2 and not list(tmp_path.iterdir())
+
+
+def test_a_download_that_brings_nothing_stops(tmp_path, monkeypatch):
+    server = DroppingServer(bytes(range(250)), 0)
+    c, _ = dropping_client(monkeypatch, server)
+    with pytest.raises(FetchError):
+        c.download("https://a.org/f", tmp_path / "f")
+    assert len(server.asked) == 1
+
+
+def test_resumes_count_in_the_request_cap(tmp_path, monkeypatch):
+    server = DroppingServer(bytes(range(250)), 10)
+    c, _ = dropping_client(monkeypatch, server, max_requests_per_host=4)
+    with pytest.raises(BudgetExhausted):
+        c.download("https://a.org/f", tmp_path / "f")
+    assert len(server.asked) == 3 and not list(tmp_path.iterdir())
+
+
+def test_a_file_replaced_during_the_download_is_not_mixed(tmp_path, monkeypatch):
+    server = DroppingServer(b"a" * 250, 100)
+    c, _ = dropping_client(monkeypatch, server)
+    first = server.open
+
+    def replaced(request, timeout):
+        reply = first(request, timeout)
+        server.body, server.etag, server.cut = b"b" * 240, '"v2"', 1000
+        return reply
+
+    from househunter import http as hh_http
+
+    monkeypatch.setattr(hh_http._OPENER, "open", replaced)
+    with pytest.raises(FetchError, match="changed during the download"):
+        c.download("https://a.org/f", tmp_path / "f")
+    assert not list(tmp_path.iterdir())
+
+
+def test_a_new_version_sent_as_the_rest_is_refused(tmp_path, monkeypatch):
+    from househunter import http as hh_http
+
+    server = DroppingServer(b"a" * 250, 100)
+    c, _ = dropping_client(monkeypatch, server)
+
+    def ignores_if_range(request, timeout):
+        request.headers.pop("If-range", None)
+        reply = server.open(request, timeout)
+        server.body, server.etag = b"b" * 250, '"v2"'  # same size, other version
+        return reply
+
+    monkeypatch.setattr(hh_http._OPENER, "open", ignores_if_range)
+    with pytest.raises(FetchError, match="changed during the download"):
+        c.download("https://a.org/f", tmp_path / "f")
+    assert not list(tmp_path.iterdir())
+
+
+def test_a_redirect_while_resuming_is_refused(tmp_path, monkeypatch):
+    from househunter import http as hh_http
+
+    server = DroppingServer(b"a" * 250, 100)
+    c, _ = dropping_client(monkeypatch, server)
+
+    def moves(request, timeout):
+        reply = server.open(request, timeout)
+        if len(server.asked) > 1:
+            reply.status, reply.headers = 302, {"Location": "https://a.org/other"}
+            reply.read = lambda n=-1: b""
+        return reply
+
+    monkeypatch.setattr(hh_http._OPENER, "open", moves)
+    with pytest.raises(FetchError, match="moved during the download"):
+        c.download("https://a.org/f", tmp_path / "f")
+    assert len(server.asked) == 2 and not list(tmp_path.iterdir())

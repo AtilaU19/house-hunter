@@ -162,7 +162,9 @@ registrado como "mais de 20 km". As camadas são estimativas (veja o README).
 
 **L34. As camadas são baixadas uma vez e nunca atualizadas.** O GeoPackage da
 enchente tem cerca de 220 MB. Para atualizar uma camada, apague o arquivo dela
-em `data_dir/layers`.
+em `data_dir/layers`. Uma conexão que cai é retomada na mesma execução (se o
+servidor não informa a versão do arquivo, só o tamanho é comparado); uma
+execução que termina antes de o arquivo estar completo o recomeça.
 
 **L35. Sem altitude.** O item de altitude do roteiro não foi feito; as camadas
 de enchente já embutem o terreno nos dois cenários usados.

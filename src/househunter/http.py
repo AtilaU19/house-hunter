@@ -92,6 +92,18 @@ class Disallowed(FetchError):
         self.site_wide = site_wide
 
 
+class Interrupted(FetchError):
+    """A download stopped midway; what arrived is kept in the partial file.
+
+    ``total`` is the size the server announced (None when it did not) and
+    ``validator`` the ETag or date that identifies this version of the file."""
+
+    def __init__(self, message: str, *, total: int | None, validator: str | None) -> None:
+        super().__init__(message)
+        self.total = total
+        self.validator = validator
+
+
 class BudgetExhausted(FetchError):
     """The per-run request cap for this host was reached."""
 
@@ -163,15 +175,25 @@ def urllib_transport(
 
 
 # (url, headers, timeout, destination, max_bytes) -> response without body;
-# a 200 body is written to the destination file.
+# a 200 body is written to the destination file, a 206 body added to its end.
 Downloader = Callable[[str, dict[str, str], float, Path, int], RawResponse]
 DEFAULT_MAX_DOWNLOAD_BYTES = 2 * 1024**3
+_CONTENT_RANGE = re.compile(r"bytes (\d+)-\d+/(\d+)")
+
+
+def _validator(headers: dict[str, str]) -> str | None:
+    """What If-Range accepts: a strong ETag, else the modification date."""
+    etag = headers.get("etag", "")
+    if etag.startswith('"'):
+        return etag
+    return headers.get("last-modified") or None
 
 
 def urllib_downloader(
     url: str, headers: dict[str, str], timeout: float, dest: Path, max_bytes: int
 ) -> RawResponse:
-    """Stream a response body to a file (only for status 200)."""
+    """Stream a response body to a file (only for status 200, or 206 when the
+    headers ask for the rest of a partial file)."""
     request = urllib.request.Request(url, headers=headers, method="GET")
     try:
         try:
@@ -181,20 +203,48 @@ def urllib_downloader(
         with response:
             status = response.status if hasattr(response, "status") else response.code
             hdrs = {k.lower(): v for k, v in response.headers.items()}
-            if status != 200:
+            if status not in (200, 206):
                 return RawResponse(status, url, hdrs, response.read(200_000))
             written = 0
-            with open(dest, "wb") as out:
-                while chunk := response.read(1024 * 1024):
+            length = hdrs.get("content-length", "")
+            total = int(length) if length.isdigit() else None
+            if status == 206:
+                written = dest.stat().st_size if dest.exists() else 0
+                match = _CONTENT_RANGE.fullmatch(hdrs.get("content-range", "").strip())
+                if not match or int(match.group(1)) != written:
+                    raise FetchError(f"{url}: the server sent another part of the file")
+                total = int(match.group(2))
+                asked, sent = headers.get("If-Range"), _validator(hdrs)
+                if asked and sent and asked != sent:
+                    raise FetchError(f"{url}: the file changed during the download")
+            with open(dest, "ab" if status == 206 else "wb") as out:
+                while True:
+                    try:
+                        # read1 returns what has arrived: nothing is lost
+                        # when the connection drops before a full block.
+                        chunk = response.read1(1024 * 1024)
+                    except (OSError, http.client.HTTPException) as exc:
+                        raise Interrupted(
+                            f"{url}: {exc!r} after {written} of {total or 'unknown'} bytes",
+                            total=total,
+                            validator=_validator(hdrs),
+                        ) from exc
+                    if not chunk:
+                        break
                     written += len(chunk)
                     if written > max_bytes:
                         raise FetchError(f"{url}: larger than {max_bytes} bytes")
                     out.write(chunk)
                 out.flush()
                 os.fsync(out.fileno())
-            expected = hdrs.get("content-length", "")
-            if expected.isdigit() and int(expected) != written:
-                raise FetchError(f"{url}: incomplete download ({written} of {expected} bytes)")
+            if total is not None and written < total:
+                raise Interrupted(
+                    f"{url}: incomplete download ({written} of {total} bytes)",
+                    total=total,
+                    validator=_validator(hdrs),
+                )
+            if total is not None and written > total:
+                raise FetchError(f"{url}: {written} bytes received, {total} announced")
     except (OSError, http.client.HTTPException, ValueError) as exc:
         raise FetchError(f"{url}: {getattr(exc, 'reason', None) or exc!r}") from exc
     return RawResponse(status, url, hdrs, b"")
@@ -238,6 +288,7 @@ class PoliteClient:
     timeout: float = DEFAULT_TIMEOUT
     max_bytes: int = DEFAULT_MAX_BYTES
     max_redirects: int = 5
+    max_resumes: int = 40  # of one download
     max_crawl_delay: float = MAX_CRAWL_DELAY_SECONDS
     _hosts: dict[str, _HostState] = field(default_factory=dict, init=False, repr=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
@@ -284,24 +335,56 @@ class PoliteClient:
     ) -> Path:
         """Download a (large) public file to ``dest`` with the same rules as
         get(): robots.txt, pause, block detection, request cap, redirects
-        checked hop by hop. The file appears only when complete."""
+        checked hop by hop. A connection that drops is resumed where it
+        stopped, as a new paced request, while each attempt brings something;
+        when the server names no version (ETag or date), only the size tells
+        whether the file is still the same.
+        The file appears only when complete."""
         dest = Path(dest)
         part = dest.with_name(dest.name + ".part")
         with self._lock:
             target = url
+            redirects = resumes = 0
+            extra: dict[str, str] = {}
+            total: int | None = None
             try:
                 dest.parent.mkdir(parents=True, exist_ok=True)
-                for _ in range(self.max_redirects + 1):
-                    raw = self._fetch(target, check_robots=True, sink=part, sink_max=max_bytes)
+                part.unlink(missing_ok=True)
+                while True:
+                    had = part.stat().st_size if part.exists() else 0
+                    try:
+                        raw = self._fetch(
+                            target, check_robots=True, sink=part, sink_max=max_bytes, extra=extra
+                        )
+                    except Interrupted as exc:
+                        size = part.stat().st_size if part.exists() else 0
+                        if exc.total is None or size <= had or resumes >= self.max_resumes:
+                            raise
+                        if total is not None and exc.total != total:
+                            raise FetchError(
+                                f"{url}: the file changed during the download"
+                            ) from exc
+                        total = exc.total
+                        resumes += 1
+                        extra = {"Range": f"bytes={size}-"}
+                        if exc.validator:
+                            extra["If-Range"] = exc.validator
+                        log.info("resuming %s at %d of %d bytes", url, size, total)
+                        continue
                     location = raw.headers.get("location")
                     if raw.status in REDIRECT_STATUSES and location:
+                        if extra:  # the rest would come from another address
+                            raise FetchError(f"{url}: the file moved during the download")
+                        redirects += 1
+                        if redirects > self.max_redirects:
+                            raise FetchError(f"{url}: more than {self.max_redirects} redirects")
                         target = urljoin(target, location)
                         continue
                     break
-                else:
-                    raise FetchError(f"{url}: more than {self.max_redirects} redirects")
-                if raw.status != 200:
+                if raw.status not in (200, 206):
                     raise FetchError(f"{url}: HTTP {raw.status}")
+                if total is not None and part.stat().st_size != total:
+                    raise FetchError(f"{url}: the file changed during the download")
                 os.replace(part, dest)
             except OSError as exc:  # disk full, no permission, a file in the way
                 raise FetchError(f"cannot write {dest}: {exc}") from exc
@@ -389,6 +472,7 @@ class PoliteClient:
         check_robots: bool,
         sink: Path | None = None,
         sink_max: int = DEFAULT_MAX_DOWNLOAD_BYTES,
+        extra: dict[str, str] | None = None,
     ) -> RawResponse:
         origin, host = self._split(url)
         state = self._host(host)
@@ -401,6 +485,7 @@ class PoliteClient:
         self._wait(state)
         state.requests += 1
         headers = {"User-Agent": self.user_agent, "Accept-Language": "pt-BR,pt;q=0.9,en;q=0.5"}
+        headers.update(extra or {})
         try:
             if sink is None:
                 raw = self.transport(url, headers, self.timeout, self.max_bytes)
@@ -413,7 +498,7 @@ class PoliteClient:
             raise Blocked(f"{host} answered HTTP {raw.status}; stopping this site for the run")
         if raw.status not in REDIRECT_STATUSES:
             body = raw.body
-            if sink is not None and raw.status == 200 and sink.exists():
+            if sink is not None and raw.status in (200, 206) and sink.exists():
                 # Whatever type the server declares: a challenge page saved as
                 # the file is still a block (binary files never match).
                 with open(sink, "rb") as head:

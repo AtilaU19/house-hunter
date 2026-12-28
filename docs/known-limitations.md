@@ -151,7 +151,10 @@ as unknown.
 "farther than 20 km". The layers are estimates (see the README).
 
 **L34. Layers are downloaded once and never refreshed.** The flood GeoPackage
-is about 220 MB. To refresh a layer, delete its file in `data_dir/layers`.
+is about 220 MB. To refresh a layer, delete its file in `data_dir/layers`. A
+connection that drops is resumed within the same run (if the server names no
+version of the file, only its size is compared); a run that ends before
+the file is complete starts it again.
 
 **L35. No elevation.** The roadmap's elevation item was not done; the flood
 layers already encode the terrain for the two scenarios used.
