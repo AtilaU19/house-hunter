@@ -21,11 +21,14 @@ if TYPE_CHECKING:  # the sales module imports places, which imports this module
 
 MODES = ("rent", "buy")
 PROPERTY_TYPES = ("apartment", "house", "studio", "penthouse", "other")
-SCORE_CRITERIA = {
+# What each type of search usually weighs. Every criterion works in both: these
+# only decide what the wizard asks first.
+USUAL_CRITERIA = {
     "rent": (
         "budget",
         "neighborhood",
         "access",
+        "flood",
         "price_per_m2",
         "parking",
         "extra_bathroom",
@@ -34,13 +37,15 @@ SCORE_CRITERIA = {
     "buy": (
         "discount",
         "neighborhood",
+        "access",
+        "flood",
         "condo_fee",
         "parking",
         "condition",
         "elevator_or_low_floor",
-        "access",
     ),
 }
+SCORE_CRITERIA = tuple(dict.fromkeys(c for usual in USUAL_CRITERIA.values() for c in usual))
 PRICE_SOURCES = ("listings", "sales")
 # Every key a search file may hold, per section.
 KEYS: dict[str, tuple[str, ...]] = {
@@ -70,13 +75,14 @@ KEYS: dict[str, tuple[str, ...]] = {
         "max_year_built",
         "min_samples",
     ),
-    "flood": ("enabled", "min_distance_m"),
+    "flood": ("enabled", "maps", "min_distance_m"),
     "scoring": ("weights",),
     "dedup": ("max_per_building",),
     "http": ("delay_seconds", "max_requests_per_site", "contact", "cache_hours"),
     "read": ("refresh_days", "max_pages_per_site"),
     "output": ("google_sheet_id", "credentials_env", "xlsx_path", "tab", "language"),
 }
+FLOOD_MAP_KEYS = ("min_distance_m", "required")
 TOP_KEYS = (*KEYS, "places", "sources", "data_dir", "layers_dir")
 PLACE_KEYS = (
     "name",
@@ -108,7 +114,7 @@ class Filters:
     max_price: float | None = None
     max_price_with_parking: float | None = None
     max_condo_fee: float | None = None
-    # Buy only. Discount = 1 - (price per m2 / reference per m2), in percent.
+    # Discount = 1 - (price per m2 / reference per m2), in percent.
     min_discount_pct: float | None = None
     min_discount_pct_with_parking: float | None = None  # lower than min_discount_pct
     max_condo_fee_exception: float | None = None  # above max_condo_fee, up to here
@@ -176,9 +182,24 @@ class TransitSource:
 
 @dataclass(frozen=True)
 class FloodLayer:
+    """One map of a hazard the region offers: a flood that happened or a scenario."""
+
     id: str
     name: str
     default_min_distance_m: float
+    name_pt: str | None = None
+    default: bool = True  # used when the search does not choose its maps
+
+    def shown(self, language: str) -> str:
+        return self.name_pt if language == "pt-BR" and self.name_pt else self.name
+
+
+@dataclass(frozen=True)
+class FloodMap:
+    """A map the search chose and what it asks of a property."""
+
+    min_distance_m: float  # 0: outside the area is enough
+    required: bool = True  # False: closer than that costs points and fails nothing
 
 
 @dataclass(frozen=True)
@@ -228,7 +249,7 @@ class Config:
     tiers: tuple[Tier, ...]
     excluded_neighborhoods: tuple[str, ...]
     flood_enabled: bool
-    flood_min_distance_m: dict[str, float]
+    flood_maps: dict[str, FloodMap]  # the maps the search chose, by layer id
     weights: dict[str, float]
     max_per_building: int
     sources: tuple[str, ...]
@@ -390,7 +411,18 @@ def load_region(path: Path, problems: list[str]) -> Region | None:
             required=True,
         )
         name = _text(spec.get("name"), f"{where}: flood_layers.{layer_id}.name", problems)
-        layers[str(layer_id)] = FloodLayer(str(layer_id), name or str(layer_id), dist or 0.0)
+        layers[str(layer_id)] = FloodLayer(
+            str(layer_id),
+            name or str(layer_id),
+            dist or 0.0,
+            _text(spec.get("name_pt"), f"{where}: flood_layers.{layer_id}.name_pt", problems),
+            _bool(
+                spec.get("default"),
+                f"{where}: flood_layers.{layer_id}.default",
+                problems,
+                default=True,
+            ),
+        )
     bbox = data.get("bbox")
     if (
         not isinstance(bbox, list)
@@ -537,15 +569,7 @@ def _count(section: dict[str, Any], key: str, where: str, default: int, problems
 
 
 RENT_ONLY_FILTERS = ("max_monthly_total",)
-BUY_ONLY_FILTERS = (
-    "max_price",
-    "max_price_with_parking",
-    "max_condo_fee",
-    "min_discount_pct",
-    "min_discount_pct_with_parking",
-    "max_condo_fee_exception",
-    "condo_fee_exception_discount_pct",
-)
+BUY_ONLY_FILTERS = ("max_price", "max_price_with_parking")
 
 
 def _filters(data: dict[str, Any], mode: str | None, problems: list[str]) -> Filters:
@@ -814,6 +838,50 @@ def _price_reference(
     )
 
 
+def _flood_maps(
+    flood: dict[str, Any], enabled: bool, region: Region, problems: list[str]
+) -> dict[str, FloodMap]:
+    """The maps the search chose. ``maps`` gives each one its distance and whether it
+    is required; ``min_distance_m`` is the short form, with only the distances.
+    Without either, the region's default maps."""
+    if "maps" in flood and "min_distance_m" in flood:
+        problems.append("flood: use either maps or min_distance_m, not both")
+    key = "maps" if "maps" in flood else "min_distance_m"
+    layers = region.flood_layers
+    if flood.get(key) is None:
+        chosen = {k: FloodMap(v.default_min_distance_m) for k, v in layers.items() if v.default}
+        if enabled and layers and not chosen:
+            problems.append(f"flood.maps must choose from the maps of {region.id}: {_ids(layers)}")
+        return chosen
+    raw = _mapping(flood[key], f"flood.{key}", problems)
+    chosen = {}
+    for name, value in raw.items():
+        where = f"flood.{key}.{name}"
+        if name not in layers:
+            offered = _ids(layers) or "none"
+            problems.append(f"flood.{key}: '{name}' is not a flood map of {region.id} ({offered})")
+            continue
+        spec = value
+        if key == "min_distance_m":
+            spec = {"min_distance_m": value}
+        spec = _mapping(spec, where, problems)
+        _known_keys(spec, FLOOD_MAP_KEYS, f"{where}.", problems)
+        meters: float | None = layers[name].default_min_distance_m
+        if key == "min_distance_m" or "min_distance_m" in spec:
+            at = where if key == "min_distance_m" else f"{where}.min_distance_m"
+            meters = _number(spec["min_distance_m"], at, problems, minimum=0, required=True)
+        required = _bool(spec.get("required"), f"{where}.required", problems, default=True)
+        if meters is not None:
+            chosen[str(name)] = FloodMap(meters, required)
+    if enabled and layers and not raw:
+        problems.append(f"flood.{key} is empty: choose a map or set flood.enabled to false")
+    return chosen
+
+
+def _ids(layers: dict[str, FloodLayer]) -> str:
+    return ", ".join(layers)
+
+
 def load_config(path: str | Path, regions_dir: str | Path | None = None) -> Config:
     """Read a search configuration and its region file; raise ConfigError on problems."""
     path = Path(path)
@@ -851,17 +919,9 @@ def load_config(path: str | Path, regions_dir: str | Path | None = None) -> Conf
 
     flood = _section(data, "flood", problems)
     flood_enabled = _bool(flood.get("enabled"), "flood.enabled", problems, default=True)
-    overrides = _mapping(flood.get("min_distance_m"), "flood.min_distance_m", problems)
-    flood_min: dict[str, float] = {}
+    flood_maps: dict[str, FloodMap] = {}
     if region is not None:
-        flood_min = {k: v.default_min_distance_m for k, v in region.flood_layers.items()}
-        for k, v in overrides.items():
-            if k not in region.flood_layers:
-                problems.append(f"flood.min_distance_m: '{k}' is not a flood layer of {region.id}")
-                continue
-            value = _number(v, f"flood.min_distance_m.{k}", problems, minimum=0, required=True)
-            if value is not None:
-                flood_min[k] = value
+        flood_maps = _flood_maps(flood, flood_enabled, region, problems)
         if flood_enabled and not region.flood_layers:
             problems.append(f"flood.enabled is true but region {region.id} has no flood layers")
 
@@ -869,11 +929,10 @@ def load_config(path: str | Path, regions_dir: str | Path | None = None) -> Conf
     raw_w = _mapping(
         _section(data, "scoring", problems).get("weights"), "scoring.weights", problems
     )
-    allowed = SCORE_CRITERIA.get(mode, ()) if mode else ()
     for k, v in raw_w.items():
-        if allowed and k not in allowed:
+        if k not in SCORE_CRITERIA:
             problems.append(
-                f"scoring.weights: '{k}' is not a {mode} criterion ({', '.join(allowed)})"
+                f"scoring.weights: '{k}' is not a criterion ({', '.join(SCORE_CRITERIA)})"
             )
             continue
         value = _number(v, f"scoring.weights.{k}", problems, minimum=0, required=True)
@@ -891,6 +950,8 @@ def load_config(path: str | Path, regions_dir: str | Path | None = None) -> Conf
             "scoring.weights has access: at least one place needs max_straight_km "
             "or max_walk_to_stop_m"
         )
+    if weights.get("flood") and not (flood_enabled and flood_maps):
+        problems.append("scoring.weights has flood: flood.enabled must be true, with a map")
     if "condo_fee" in weights and filters is not None and filters.max_condo_fee is None:
         problems.append("filters.max_condo_fee is required when scoring.weights has condo_fee")
 
@@ -973,7 +1034,7 @@ def load_config(path: str | Path, regions_dir: str | Path | None = None) -> Conf
         tiers=tiers,
         excluded_neighborhoods=excluded,
         flood_enabled=flood_enabled,
-        flood_min_distance_m=flood_min,
+        flood_maps=flood_maps,
         weights=weights,
         max_per_building=max_per_building,
         sources=sources,

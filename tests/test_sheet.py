@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from househunter.config import load_config
+from househunter.config import FloodMap, load_config
 from househunter.dedup_step import run_dedup
 from househunter.models import Listing
 from househunter.rank import run_score
@@ -80,6 +80,16 @@ def test_first_sheet_has_managed_columns_and_values(tmp_path):
     assert by_id(table, "Vagas") == {"guarida:1": "N/I", "guarida:2": "N/I"}  # unknown
     assert by_id(table, "Passa nos filtros") == {"guarida:1": "Sim", "guarida:2": "Sim"}
     assert by_id(table, "Situação do anúncio")["guarida:1"] == "ativo"
+
+
+def test_the_sheet_shows_only_the_chosen_flood_maps(tmp_path):
+    config = replace(cfg(tmp_path), flood_maps={"simulation_5_3m": FloodMap(150)})
+    with StateStore(tmp_path / "s.sqlite") as store:
+        scored_state(store, listing("1"))
+        run_score(config, store=store, report=lambda _: None)
+        run_sheet(config, store=store, report=lambda _: None)
+    table = read_xlsx(tmp_path / "out.xlsx", TAB)
+    assert by_id(table, "Distância da enchente (m)") == {"guarida:1": "simulation_5_3m: 1000"}
 
 
 def test_user_columns_and_tabs_survive_every_run(tmp_path):

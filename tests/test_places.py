@@ -15,7 +15,7 @@ import pytest
 from test_layers import _gpkg_blob, _make_gpkg, _ring, _wkb_polygon
 from test_shapefile import LAT0, LON0, _projected_neighborhoods, _zip
 
-from househunter.config import load_config
+from househunter.config import FloodMap, load_config
 from househunter.http import PoliteClient, RawResponse
 from househunter.layers import LayerError
 from househunter.models import Listing
@@ -159,6 +159,19 @@ def test_flood_distances_and_unknown_without_coordinates(tmp_path):
         assert near["simulation_5_3m"] > near["observed_2024"]
         assert store.flood("guarida:2")["observed_2024"] == 0.0
         assert store.flood("guarida:3") == {}  # unknown, not "far"
+
+
+def test_only_the_chosen_flood_maps_are_measured(tmp_path):
+    cfg = replace(config(tmp_path), flood_maps={"simulation_5_3m": FloodMap(150)})
+    target = flood_file(cfg)
+    target.parent.mkdir(parents=True)
+    flood_gpkg(target)
+    with StateStore(tmp_path / "s.sqlite") as store:
+        seed(store, listing("1", LAT0, LON0 + 0.045))
+        store.save_flood("guarida:1", {"observed_2024": 5.0})  # of an earlier choice
+        run_flood(cfg, client=no_network(), store=store, report=lambda _: None)
+        assert set(store.flood("guarida:1")) == {"simulation_5_3m"}
+        assert store.flood_layers() == {"simulation_5_3m"}
 
 
 def test_flood_beyond_the_measured_range_is_none(tmp_path):

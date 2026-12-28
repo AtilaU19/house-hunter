@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from househunter.config import ConfigError, load_config
+from househunter.config import SCORE_CRITERIA, ConfigError, load_config
 from househunter.places import layers_dir
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -67,10 +67,19 @@ def test_example_rent_keeps_the_shared_defaults():
 # --- buy-only filters ---------------------------------------------------------------
 
 
-def test_buy_only_filters_are_refused_in_a_rent_search(tmp_path):
+def test_only_the_price_ceilings_belong_to_one_type_of_search(tmp_path):
     d = raw()
-    d["filters"]["min_discount_pct"] = 20
-    assert "min_discount_pct applies only to buy searches" in problems(d, tmp_path)
+    d["filters"]["max_price_with_parking"] = 200000
+    assert "max_price_with_parking applies only to buy searches" in problems(d, tmp_path)
+    d = raw()
+    d["filters"].update(min_discount_pct=20, max_condo_fee=500)
+    d["scoring"]["weights"] = dict.fromkeys(SCORE_CRITERIA, 0) | {"condo_fee": 100}
+    cfg = load(d, tmp_path)
+    assert cfg.mode == "rent" and cfg.filters.min_discount_pct == 20
+    d = buy_raw()
+    d["filters"].setdefault("max_condo_fee", 500)
+    d["scoring"]["weights"] = dict.fromkeys(SCORE_CRITERIA, 0) | {"extra_bathroom": 100}
+    assert load(d, tmp_path).mode == "buy"
 
 
 def test_discount_percentages_are_between_0_and_100(tmp_path):
@@ -310,7 +319,6 @@ def test_layers_dir_is_read_and_used(tmp_path):
             "neighborhoods.tiers[0].neighborhood is not a key",
         ),
         (lambda d: d["filters"].update(max_price=1), "max_price applies only to buy searches"),
-        (lambda d: d["filters"].update(max_condo_fee=1), "applies only to buy searches"),
         (
             lambda d: d["price_reference"].update(min_samples=9),
             "price_reference.min_samples applies only to source: sales",

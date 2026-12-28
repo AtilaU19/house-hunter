@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 from pathlib import Path
 
-from househunter.config import load_config
+from househunter.config import FloodMap, load_config
 from househunter.models import Listing
 from househunter.rank import (
     MIN_REFERENCE_SAMPLES,
@@ -92,6 +92,22 @@ def test_rank_picks_the_best_listing_of_a_group_and_keeps_the_others(tmp_path):
     assert first.result.passes and first.result.tier == "P1"
     assert not second.result.passes
     assert "monthly total above budget" in second.result.failures
+
+
+def test_the_score_says_when_a_chosen_flood_map_was_not_measured(tmp_path):
+    said = []
+    maps = {"observed_2024": FloodMap(350), "flood_1941": FloodMap(150)}
+    with StateStore(tmp_path / "s.sqlite") as store:
+        seed(store, listing("guarida", "1"))
+        place(store, "guarida:1", "Cidade Baixa")
+        run_score(replace(cfg(), flood_maps=maps), store=store, report=said.append)
+        assert any("no distance measured to flood_1941: run house-hunter flood" in s for s in said)
+        said.clear()
+        run_score(cfg(), store=store, report=said.append)
+        assert not any("no distance measured" in s for s in said)
+        store.save_flood("guarida:1", {})  # located, and the flood step never ran
+        run_score(cfg(), store=store, report=said.append)
+        assert any("measured to observed_2024, simulation_5_3m" in s for s in said)
 
 
 def test_flood_proximity_fails_and_unknown_flood_is_to_confirm(tmp_path):

@@ -685,6 +685,10 @@ class StateStore:
                 [(key, layer, d, now) for layer, d in distances.items()],
             )
 
+    def flood_layers(self) -> set[str]:
+        """The flood maps with at least one stored distance."""
+        return {row["layer"] for row in self._db.execute("SELECT DISTINCT layer FROM flood")}
+
     def flood(self, key: str) -> dict[str, float | None]:
         rows = self._db.execute("SELECT layer, distance_m FROM flood WHERE key = ?", (key,))
         return {r[0]: r[1] for r in rows}

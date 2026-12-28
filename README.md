@@ -72,8 +72,9 @@ still fits the search (description, the site's feature list, fees) and extracts
 features from the text. `house-hunter dedup` finds which listings are the same
 property (on several sites, or twice on one) and which share a building.
 `house-hunter locate` places each listing in its official neighborhood from its
-coordinates, and `house-hunter flood` measures its distance to each flood layer
-(both download their public layers once into the layers folder).
+coordinates, and `house-hunter flood` measures its distance to each flood map the
+search chose (both download their public layers once into the layers folder; see
+[Flood maps](#flood-maps)).
 `house-hunter prices` reads the city's real sales into a reference price per m²
 for each neighborhood, for purchase searches that ask for it (see
 [Purchase searches](#purchase-searches)). `house-hunter transit` finds the direct
@@ -152,12 +153,55 @@ points. A listing without coordinates stays to confirm.
 again after 30 days, and the spreadsheet shows the line, the estimated minutes
 door to door and where to board.
 
+## Flood maps
+
+The region file offers maps, and each search, rent or purchase, chooses the ones
+that matter in `flood.maps`, each with its own demand:
+
+```yaml
+flood:
+  enabled: true
+  maps:
+    observed_2024: {min_distance_m: 350}                    # closer fails
+    flood_1941: {min_distance_m: 0}                         # only inside the area fails
+    simulation_6_0m: {min_distance_m: 200, required: false} # only counts points
+```
+
+Without `min_distance_m`, a map uses the region's default distance. Without
+`maps`, the search uses the region's default maps. `min_distance_m: {observed_2024: 350}`
+right under `flood` is a short form with only the distances: it chooses too, so a
+map it does not name is not used.
+
+With points in `scoring.weights.flood`, a property gets none at the minimum
+distance (or closer) and all of them from three times that distance on; the map
+where it is worst decides. A map with `required: false` fails nothing. After
+choosing other maps, run `house-hunter flood` again: until then their distance is
+to confirm.
+
+Porto Alegre offers these; `house-hunter check-config` lists them too:
+
+| Map | What it shows |
+|---|---|
+| `observed_2024` | the area hit in May 2024, observed on May 6 (a default map) |
+| `simulation_5_3m` | the May 2024 level, 5.30 m, simulated (a default map) |
+| `flood_2015`, `flood_1967`, `flood_2023_sep`, `flood_2023_nov`, `flood_1941` | the levels of those floods, 2.94, 3.13, 3.18, 3.46 and 4.75 m, simulated |
+| `simulation_5_0m`, `simulation_5_5m`, `simulation_6_0m`, `simulation_6_5m`, `simulation_7_0m` | scenarios with the water at that level |
+
+## One set of criteria for rent and purchase
+
+Places, flood maps, neighborhoods, `max_condo_fee`, `min_discount_pct` and every
+scoring criterion work in both types of search. Only the price differs: the
+ceiling of the monthly total (`max_monthly_total`) belongs to rent searches, and
+the asking price ceilings and the reference from real sales to purchases. In a
+rent search the discount compares the rent per m² with the listings of the
+neighborhood.
+
 ## Purchase searches
 
 With `search.mode: buy` the asking price takes the place of the monthly total.
-Every filter below is optional:
+`max_price` is required; the rest is optional:
 
-- `max_price`, and a higher `max_price_with_parking`.
+- a higher `max_price_with_parking`.
 - `min_discount_pct`: how far the price per m² must be below the neighborhood's
   reference, with a lower `min_discount_pct_with_parking`.
 - `max_condo_fee`, and `max_condo_fee_exception`: a fee between the two is
@@ -220,7 +264,7 @@ know, or one that belongs to the other mode, is an error: a misspelled filter
 never passes in silence.
 
 A search sets the mode (`rent` or `buy`), the mandatory filters, the places that
-must be reachable, neighborhood priority tiers, flood distance thresholds, the
+must be reachable, neighborhood priority tiers, the flood maps and their distances, the
 scoring weights (adding up to 100) and the sites to collect from. By default a
 neighborhood that no tier names still passes, with fewer points; with
 `neighborhoods.only_listed: true` it fails.

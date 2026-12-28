@@ -206,6 +206,7 @@ def build_rows(cfg: Config, store: StateStore) -> list[dict[str, Any]]:
         if not measured(here, location):
             location = {}
         flood = store.flood(key) if location else {}
+        flood = {k: v for k, v in flood.items() if cfg.flood_enabled and k in cfg.flood_maps}
         price = here.rent if cfg.mode == "rent" else here.sale_price
         flood_text = (
             "; ".join(

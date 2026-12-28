@@ -11,7 +11,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
-from househunter.config import Config, Place
+from househunter.config import Config, FloodMap, Place
 from househunter.places import name_key
 from househunter.transit import WALK_DETOUR_FACTOR
 
@@ -90,6 +90,7 @@ BUY_ZERO_SHARE = 1.0  # sale price per m² at or above the reference: no points
 ACCESS_FULL_MINUTES = 15.0  # a direct trip up to this long gets every access point
 ACCESS_ZERO_MINUTES = 45.0  # and none from this long on
 ACCESS_ZERO_FACTOR = 3.0  # access points reach zero at 3 x max_straight_km
+FLOOD_FULL_FACTOR = 3.0  # flood points are full at 3 x the minimum distance
 CONDO_FULL_SHARE = 0.5  # condo fee at or below half of the limit: full points
 LOW_FLOOR = 2
 EXTRA_BATHROOM = 2
@@ -244,7 +245,7 @@ def _filter_condo(cfg: Config, c: Candidate, n: _Notes) -> None:
         n.fail("condo fee above limit")
 
 
-def _filter_buy(cfg: Config, c: Candidate, n: _Notes) -> None:
+def _filter_price(cfg: Config, c: Candidate, n: _Notes) -> None:
     f = cfg.filters
     ceiling = _price_ceiling(c, cfg)
     if ceiling is not None:
@@ -258,8 +259,6 @@ def _filter_buy(cfg: Config, c: Candidate, n: _Notes) -> None:
                 n.confirm("price (parking not informed)")
         elif c.sale_price > ceiling:
             n.fail("price above budget")
-    _filter_discount(cfg, c, n)
-    _filter_condo(cfg, c, n)
 
 
 def _filter_rooms(cfg: Config, c: Candidate, n: _Notes) -> None:
@@ -379,16 +378,36 @@ def _filter_location(cfg: Config, c: Candidate, n: _Notes, access_km: dict) -> N
 def _filter_flood(cfg: Config, c: Candidate, n: _Notes) -> None:
     if not cfg.flood_enabled:
         return
-    if c.flood_m is None:
-        n.confirm("flood distance")
-        return
-    for layer, minimum in cfg.flood_min_distance_m.items():
-        if layer not in c.flood_m:
-            n.confirm("flood distance")
+    for layer, wanted in cfg.flood_maps.items():
+        if not wanted.required:
             continue
-        dist = c.flood_m[layer]
-        if dist is not None and dist < minimum:
+        if c.flood_m is None or layer not in c.flood_m:
+            n.confirm("flood distance")
+        elif _flooded(c.flood_m[layer], wanted):
             n.fail(f"near flood area ({layer})")
+
+
+def _flooded(dist: float | None, wanted: FloodMap) -> bool:
+    """Inside the area of the map, or closer to it than the search accepts."""
+    return dist is not None and (dist <= 0 or dist < wanted.min_distance_m)
+
+
+def _flood_share(cfg: Config, c: Candidate) -> float | None:
+    """Share of the flood points: the one of the map the property is worst in. None
+    when a chosen map was not measured."""
+    shares = []
+    for layer, wanted in cfg.flood_maps.items():
+        if c.flood_m is None or layer not in c.flood_m:
+            return None
+        dist = c.flood_m[layer]
+        if _flooded(dist, wanted):
+            shares.append(0.0)
+        elif dist is None:  # farther than the distances measured
+            shares.append(1.0)
+        else:
+            least = wanted.min_distance_m
+            shares.append(1.0 - _ramp(dist, least, FLOOD_FULL_FACTOR * least))
+    return min(shares, default=0.0)
 
 
 def _tier_condition(c: Candidate, cfg: Config, tier) -> bool | None:
@@ -434,6 +453,12 @@ def _fraction(
     f = cfg.filters
     rent_mode = cfg.mode == "rent"
     price = c.rent if rent_mode else c.sale_price
+    if key == "budget" and not rent_mode:
+        ceiling = _price_ceiling(c, cfg)
+        if c.sale_price is None:
+            n.confirm("price")
+            return 0.0
+        return _ramp(c.sale_price, BUDGET_FULL_SHARE * ceiling, ceiling) if ceiling else 0.0
     if key == "budget":
         if c.rent is None:
             n.confirm("rent")
@@ -454,6 +479,11 @@ def _fraction(
         if count == 1:
             return 1.0
         return (count - 1 - tier_index) / (count - 1)
+    if key == "flood":
+        share = _flood_share(cfg, c)
+        if share is None:
+            n.confirm("flood distance")
+        return share or 0.0
     if key == "access":
         scored = [p for p in cfg.places if p.has_limit]
         if not scored:
@@ -518,7 +548,9 @@ def evaluate(candidate: Candidate, cfg: Config) -> ScoreResult:
     if rent_mode:
         _filter_budget(cfg, c, n, total, complete)
     else:
-        _filter_buy(cfg, c, n)
+        _filter_price(cfg, c, n)
+    _filter_discount(cfg, c, n)
+    _filter_condo(cfg, c, n)
     _filter_rooms(cfg, c, n)
     _filter_size_and_type(cfg, c, n)
     _filter_location(cfg, c, n, access_km)

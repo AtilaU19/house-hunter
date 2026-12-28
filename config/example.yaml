@@ -15,7 +15,9 @@ filters:
   # buy: asking price; the "with parking" ceiling is optional
   # max_price: 620000
   # max_price_with_parking: 680000
-  # max_condo_fee: 850        # buy only; see config/example-buy.yaml
+  # Work here too; see config/example-buy.yaml for these and their exceptions.
+  # max_condo_fee: 850
+  # min_discount_pct: 10       # rent per m² below the neighborhood's reference
   min_bedrooms: 2       # default 1 when omitted
   min_bathrooms: 1      # default 1 when omitted
   min_area_m2: 45
@@ -51,15 +53,22 @@ neighborhoods:
     - label: P3
   excluded: [Arquipélago]
 
+# The flood maps that matter to you, out of the ones the region file offers in
+# flood_layers (house-hunter check-config lists them). Each one has its own demand.
 flood:
   enabled: true
-  # Minimum distance, in meters, per flood layer of the region.
-  min_distance_m:
-    observed_2024: 350
-    simulation_5_3m: 150
+  maps:
+    observed_2024:
+      min_distance_m: 350     # closer than this fails (0: outside the area is enough)
+    simulation_5_3m: {}       # the region's default distance
+    # flood_1941:
+    #   min_distance_m: 100
+    #   required: false       # fails nothing: it counts only in the flood points
 
 scoring:
-  # Points per criterion; must add up to 100.
+  # Points per criterion; must add up to 100. Every criterion works in rent and buy:
+  # budget, discount, price_per_m2, condo_fee, neighborhood, access, flood, parking,
+  # extra_bathroom, condition, elevator_or_low_floor.
   weights:
     budget: 25
     neighborhood: 25

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from househunter.config import Config, Tier, load_config
+from househunter.config import Config, FloodMap, Tier, load_config
 from househunter.scoring import Candidate, evaluate
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -249,6 +249,56 @@ def test_flood_none_inside_dict_passes_and_unknown_confirms():
     missing_layer = evaluate(make(flood_m={"observed_2024": 900.0}), rent_cfg())
     assert missing_layer.passes
     assert "flood distance" in missing_layer.to_confirm
+
+
+@pytest.mark.parametrize("mode", ["rent", "buy"])
+def test_flood_maps_work_the_same_in_both_types_of_search(mode):
+    base = rent_cfg() if mode == "rent" else buy_cfg()
+    cfg = replace(
+        base,
+        flood_maps={"a": FloodMap(100), "b": FloodMap(200, required=False), "c": FloodMap(0)},
+        weights={"flood": 100},
+    )
+
+    def result(**meters):
+        return evaluate(make(mode, sale_price=300000.0, flood_m=meters), cfg)
+
+    def failures(**meters):
+        return [f for f in result(**meters).failures if "flood" in f]
+
+    assert result(a=300, b=600, c=1).score == 100  # three times each distance; just outside c
+    assert result(a=200, b=600, c=1).score == 50  # the worst map gives the points
+    assert result(a=None, b=None, c=None).score == 100  # beyond the measured range
+    assert failures(a=99, b=600, c=1) == ["near flood area (a)"]
+    assert failures(a=100, b=600, c=0) == ["near flood area (c)"]  # inside the area
+    optional = result(a=300, b=50, c=1)
+    assert failures(a=300, b=50, c=1) == [] and optional.score == 0
+    unknown = result(a=300, c=1)  # b was not measured: no points, nothing fails
+    assert unknown.score == 0 and "flood distance" in unknown.to_confirm
+
+
+def test_an_optional_map_not_measured_asks_nothing_without_points():
+    cfg = replace(rent_cfg(), flood_maps={"b": FloodMap(200, required=False)})
+    assert "flood distance" not in evaluate(make(flood_m=None), cfg).to_confirm
+
+
+def test_criteria_of_one_type_of_search_work_in_the_other():
+    weights = {"budget": 40, "price_per_m2": 30, "extra_bathroom": 30}
+    buy = replace(buy_cfg(), weights=weights)
+    home = dict(sale_price=300000.0, area_m2=60.0, price_per_m2_reference=6250.0, bathrooms=2)
+    result = evaluate(make("buy", **home), buy)  # 300,000 of up to 450,000 with parking
+    assert result.components == {"budget": 40.0, "price_per_m2": 30.0, "extra_bathroom": 30.0}
+    missing = evaluate(make("buy", **{**home, "sale_price": None}), buy)
+    assert missing.components["budget"] == 0 and "price" in missing.to_confirm
+
+    base = rent_cfg()
+    filters = replace(base.filters, max_condo_fee=200.0, min_discount_pct=10.0)
+    weights = {"discount": 40, "condo_fee": 30, "condition": 30}
+    rent = replace(base, filters=filters, weights=weights)
+    cheap = evaluate(make(rent=1440.0, condo_fee=100.0, renovated=True), rent)  # 24 of 30 R$/m²
+    assert cheap.passes and cheap.score == 100
+    dear = evaluate(make(rent=1800.0, condo_fee=300.0), rent)
+    assert set(dear.failures) == {"discount below minimum", "condo fee above limit"}
 
 
 def test_flood_check_is_skipped_when_disabled():

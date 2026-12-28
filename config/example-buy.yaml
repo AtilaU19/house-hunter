@@ -57,16 +57,19 @@ neighborhoods:
       max_km: 2.5
   excluded: []
 
+# The same choice of maps as in a rent search; see config/example.yaml.
 flood:
   enabled: true
-  min_distance_m:
-    observed_2024: 350
-    simulation_5_3m: 150
+  maps:
+    observed_2024: {min_distance_m: 350}
+    simulation_5_3m: {min_distance_m: 150}
+    simulation_6_0m: {min_distance_m: 0, required: false}  # counts points, fails nothing
 
 scoring:
   # Points per criterion; must add up to 100. Discount is the reference comparison.
   weights:
-    discount: 30
+    discount: 20
+    flood: 10
     neighborhood: 25
     condo_fee: 15
     parking: 10

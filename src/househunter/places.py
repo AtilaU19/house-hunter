@@ -231,7 +231,8 @@ def run_flood(
         report(f"{why}: flood distances not measured")
         return FloodOutcome(0, 0, 0)
     client = client or client_from_config(cfg)
-    tables = {layer: str(table) for layer, table in dict(dataset["layers"]).items()}
+    # Only the maps the search chose: another choice needs this step again.
+    tables = {k: str(v) for k, v in dict(dataset["layers"]).items() if k in cfg.flood_maps}
 
     def check(p: Path) -> None:
         missing = set(tables.values()) - set(list_layers(p))

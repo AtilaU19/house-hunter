@@ -12,7 +12,7 @@ import pytest
 import yaml
 
 from househunter.cli import main
-from househunter.config import KEYS, ConfigError, load_config
+from househunter.config import KEYS, ConfigError, FloodMap, load_config
 from househunter.wizard import (
     TEXTS,
     WizardError,
@@ -46,8 +46,17 @@ def write_region(
     }
     if flood:
         data["flood_layers"] = {
-            "flood_a": {"name": "Invented flood layer A", "default_min_distance_m": 300},
+            "flood_a": {
+                "name": "Invented flood layer A",
+                "name_pt": "Mapa inventado A",
+                "default_min_distance_m": 300,
+            },
             "flood_b": {"name": "Invented flood layer B", "default_min_distance_m": 120},
+            "flood_c": {
+                "name": "Invented flood layer C",
+                "default_min_distance_m": 80,
+                "default": False,
+            },
         }
     if sales:
         data["sales_data"] = {
@@ -115,19 +124,21 @@ def read_yaml(path: Path) -> dict:
 
 # --- answer scripts ----------------------------------------------------------------------
 # Built from named segments so that the counts stay right. Rent order: mode, name,
-# budget, bedrooms, bathrooms, area, types, parking, place?, P1, excluded, flood use,
-# flood A, flood B, importances, sites, sheet, confirm.
+# budget, condo fee, discount, bedrooms, bathrooms, area, types, parking, place?, P1,
+# excluded, flood use, which maps, each map (distance, required), other criteria,
+# importances, sites, sheet, confirm.
 
-RENT_HEAD = ["1", "", "1.500"]  # mode, name (default), monthly budget
+RENT_HEAD = ["1", "", "1.500", "", ""]  # mode, name, monthly budget, condo fee, discount
 RENT_BASICS = ["", "", "", "", ""]  # bedrooms, bathrooms, area, types, parking
 NO_PLACE = [""]  # add a place? no
 NO_NAMES = [""]  # P1: stop at once
 NO_EXCLUDED = [""]
-FLOOD_DEFAULTS = ["", "", ""]  # flood on (default), layer A, layer B
+FLOOD_DEFAULTS = [""] * 6  # flood on, the default maps (A and B), both as offered
+NO_EXTRAS = [""]  # criteria of the other type of search: none
 RENT_END = ["", "", ""]  # sites (all), sheet (none), confirm (yes)
-# With no place and no names the criteria are: budget, price_per_m2, parking,
+# With no place and no names the criteria are: budget, flood, price_per_m2, parking,
 # extra_bathroom, elevator_or_low_floor.
-RENT_FIVE = ["5", "", "", "", ""]  # budget at 5, the rest at the default 3
+RENT_SIX = ["5", "", "", "", "", ""]  # budget at 5, the rest at the default 3
 
 MINIMAL_RENT = (
     RENT_HEAD
@@ -136,15 +147,17 @@ MINIMAL_RENT = (
     + NO_NAMES
     + NO_EXCLUDED
     + FLOOD_DEFAULTS
-    + RENT_FIVE
+    + NO_EXTRAS
+    + RENT_SIX
     + RENT_END
 )
 MINIMAL_RENT_WEIGHTS = {
-    "budget": 29,
-    "price_per_m2": 18,
-    "parking": 18,
-    "extra_bathroom": 18,
-    "elevator_or_low_floor": 17,
+    "budget": 25,
+    "flood": 15,
+    "price_per_m2": 15,
+    "parking": 15,
+    "extra_bathroom": 15,
+    "elevator_or_low_floor": 15,
 }
 
 
@@ -165,7 +178,13 @@ def test_minimal_rent_writes_a_valid_file(regions, work):
     assert "price_reference" not in data
     assert data["places"] == []
     assert data["neighborhoods"] == {"only_listed": False, "tiers": [{"label": "Outros"}]}
-    assert data["flood"] == {"enabled": True, "min_distance_m": {"flood_a": 300, "flood_b": 120}}
+    assert data["flood"] == {
+        "enabled": True,
+        "maps": {
+            "flood_a": {"min_distance_m": 300, "required": True},
+            "flood_b": {"min_distance_m": 120, "required": True},
+        },
+    }
     assert data["scoring"]["weights"] == MINIMAL_RENT_WEIGHTS
     assert data["sources"] == ["site_one", "site_two"]
     assert data["data_dir"] == "data"
@@ -186,6 +205,10 @@ def test_full_rent_with_one_place_and_transit(regions, work):
         "1",  # mode: rent
         "Teste de aluguel",  # name
         "1.500,50",  # budget
+        "600",  # max condo fee
+        "",  # no exception
+        "10",  # min discount
+        "",  # the same with parking
         "2",  # bedrooms
         "1",  # bathrooms
         "45",  # area
@@ -206,15 +229,21 @@ def test_full_rent_with_one_place_and_transit(regions, work):
         "n",  # only these? no: catch-all tier
         "Bairro Zeta",  # excluded
         "s",  # flood on
-        "250",  # flood A
-        "",  # flood B: default
+        "2, 3",  # maps: B and C (C is not a default)
+        "250",  # flood B
+        "n",  # B only counts points
+        "0",  # flood C: outside the area is enough
+        "",  # C is required
+        "2",  # another criterion, from purchases: the condo fee
         "",  # budget importance: 3
         "",  # neighborhood
         "",  # access
+        "",  # flood
         "",  # price per m2
         "",  # parking
         "",  # extra bathroom
         "",  # elevator
+        "",  # condo fee
         "2",  # sites: second one
         "https://docs.google.com/spreadsheets" + "/d/1AbCdEfGhIjKlMnOpQrStUv/edit#gid=0",
         "s",  # confirm
@@ -249,17 +278,26 @@ def test_full_rent_with_one_place_and_transit(regions, work):
         ],
         "excluded": ["Bairro Zeta"],
     }
-    assert data["flood"] == {"enabled": True, "min_distance_m": {"flood_a": 250, "flood_b": 120}}
+    assert data["flood"] == {
+        "enabled": True,
+        "maps": {
+            "flood_b": {"min_distance_m": 250, "required": False},
+            "flood_c": {"min_distance_m": 0, "required": True},
+        },
+    }
+    assert data["filters"]["max_condo_fee"] == 600 and data["filters"]["min_discount_pct"] == 10
     weights = data["scoring"]["weights"]
     assert sum(weights.values()) == 100
     assert set(weights) == {
         "budget",
         "neighborhood",
         "access",
+        "flood",
         "price_per_m2",
         "parking",
         "extra_bathroom",
         "elevator_or_low_floor",
+        "condo_fee",
     }
     assert data["sources"] == ["site_two"]
     assert data["output"]["google_sheet_id"] == "1AbCdEfGhIjKlMnOpQrStUv"
@@ -267,6 +305,10 @@ def test_full_rent_with_one_place_and_transit(regions, work):
     cfg = load(target, regions)
     assert len(cfg.places) == 1
     assert cfg.places[0].max_walk_to_stop_m == 750
+    assert cfg.flood_maps == {"flood_b": FloodMap(250, False), "flood_c": FloodMap(0, True)}
+    said = "\n".join(term.said)
+    assert "1. Mapa inventado A *" in said and "3. Invented flood layer C\n" in said
+    assert "250 m de Invented flood layer B (só pontua)" in said
     assert cfg.only_listed_neighborhoods is False
 
 
@@ -290,6 +332,7 @@ def test_minimal_buy_uses_real_sales_and_no_flood(tmp_path, work):
         "",  # place: no
         "",  # P1: stop
         "",  # excluded: none
+        "",  # other criteria: none
         "",  # discount importance
         "",  # parking
         "",  # condition
@@ -350,15 +393,18 @@ def test_full_buy_with_every_ceiling_and_a_place(regions, work):
         "s",  # only these neighborhoods
         "",  # excluded: none
         "s",  # flood on
-        "",  # flood A: default
-        "",  # flood B: default
+        "1",  # only map A
+        "",  # its default distance
+        "",  # required
+        "",  # other criteria: none
         "5",  # discount
         "",  # neighborhood
+        "",  # access
+        "",  # flood
         "",  # condo fee
         "",  # parking
         "",  # condition
         "",  # elevator
-        "",  # access
         "site_one",  # sites, by name
         "",  # sheet: none
         "s",  # confirm
@@ -383,14 +429,16 @@ def test_full_buy_with_every_ceiling_and_a_place(regions, work):
     assert data["neighborhoods"]["only_listed"] is True
     assert [t["label"] for t in data["neighborhoods"]["tiers"]] == ["P1", "P2"]
     assert data["scoring"]["weights"] == {
-        "discount": 22,
-        "neighborhood": 13,
-        "condo_fee": 13,
-        "parking": 13,
-        "condition": 13,
-        "elevator_or_low_floor": 13,
-        "access": 13,
+        "discount": 19,
+        "neighborhood": 12,
+        "access": 12,
+        "flood": 12,
+        "condo_fee": 12,
+        "parking": 11,
+        "condition": 11,
+        "elevator_or_low_floor": 11,
     }
+    assert data["flood"]["maps"] == {"flood_a": {"min_distance_m": 300, "required": True}}
     assert data["sources"] == ["site_one"]
     cfg = load(target, regions)
     assert cfg.only_listed_neighborhoods is True
@@ -421,12 +469,13 @@ def test_region_choice_by_number(tmp_path, work):
         "1",  # rent
         "2",  # second region
         "",  # name
-        "1.500",  # budget
+        *RENT_HEAD[2:],  # budget, condo fee, discount
         *RENT_BASICS,
         *NO_PLACE,
         *NO_NAMES,
         *NO_EXCLUDED,
-        *["", "", "", "", ""],  # five importances at the default
+        *NO_EXTRAS,
+        *["", "", "", "", ""],  # five importances at the default (no flood map)
         *RENT_END,
     ]
     term = Terminal(answers)
@@ -482,8 +531,9 @@ def test_place_outside_the_region_is_asked_again(regions, work):
         *NO_NAMES,
         *NO_EXCLUDED,
         *FLOOD_DEFAULTS,
-        # with a place: budget, access, price_per_m2, parking, extra_bathroom, elevator
-        *["", "", "", "", "", ""],
+        *NO_EXTRAS,
+        # with a place: budget, access, flood, price_per_m2, parking, extra_bathroom, elevator
+        *[""] * 7,
         *RENT_END,
     ]
     term = Terminal(answers)
@@ -496,13 +546,15 @@ def test_place_outside_the_region_is_asked_again(regions, work):
 def test_all_zero_importances_are_asked_again(regions, work):
     target = work / "search.yaml"
     answers = [
-        *MINIMAL_RENT[:14],  # up to the flood answers
+        *MINIMAL_RENT[: -len(RENT_SIX + RENT_END)],  # up to the importances
+        "0",
         "0",
         "0",
         "0",
         "0",
         "0",  # all zero: refused, asked again
         "1",
+        "",
         "",
         "",
         "",
@@ -621,7 +673,8 @@ def test_duplicate_neighborhood_is_refused_and_asked_again(regions, work):
         "n",  # only these? no
         *NO_EXCLUDED,
         *FLOOD_DEFAULTS,
-        *["", "", "", "", "", ""],  # six importances: no place, so no access
+        *NO_EXTRAS,
+        *[""] * 7,  # seven importances: no place, so no access
         *RENT_END,
     ]
     term = Terminal(answers)
@@ -644,7 +697,8 @@ def test_neighborhood_comparison_uses_name_key(regions, work):
         "n",  # only these? no
         *NO_EXCLUDED,
         *FLOOD_DEFAULTS,
-        *["", "", "", "", "", ""],
+        *NO_EXTRAS,
+        *[""] * 7,
         *RENT_END,
     ]
     term = Terminal(answers)
@@ -688,6 +742,26 @@ def test_region_without_any_site_is_refused_before_the_questions(tmp_path, work)
     assert list(work.iterdir()) == []
 
 
+def test_a_map_out_of_the_list_is_asked_again_and_all_takes_every_one(regions, work):
+    target = work / "search.yaml"
+    start = MINIMAL_RENT.index("5") - len(NO_EXTRAS) - len(FLOOD_DEFAULTS)
+    answers = [
+        *MINIMAL_RENT[:start],
+        "s",  # flood on
+        "1, 9",  # there is no map 9
+        "todos",
+        *[""] * 6,  # distance and required of the three maps
+        *NO_EXTRAS,
+        *RENT_SIX,
+        *RENT_END,
+    ]
+    term = Terminal(answers)
+    term.run(target, regions)
+    term.assert_all_used()
+    assert any("número da lista" in m for m in term.said)
+    assert list(read_yaml(target)["flood"]["maps"]) == ["flood_a", "flood_b", "flood_c"]
+
+
 # --- texts --------------------------------------------------------------------------------
 
 
@@ -712,9 +786,9 @@ def test_sites_that_do_not_collect_this_mode_are_left_out(tmp_path, work):
         sales=False,
     )
     # mode, name, price, higher ceiling, condo, discount; five basics; place, P1, excluded;
-    # discount, parking, elevator, condition; sites, sheet, confirm.
+    # other criteria, discount, parking, elevator, condition; sites, sheet, confirm.
     terminal = Terminal(
-        ["2", "", "310.000", "", "", ""] + [""] * 5 + [""] * 3 + [""] * 4 + [""] * 3
+        ["2", "", "310.000", "", "", ""] + [""] * 5 + [""] * 3 + [""] * 5 + [""] * 3
     )
     path = terminal.run(work / "buy.yaml", regions)
     terminal.assert_all_used()

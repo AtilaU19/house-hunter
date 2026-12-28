@@ -199,12 +199,21 @@ servidor não informa a versão do arquivo, só o tamanho é comparado); uma
 execução que termina antes de o arquivo estar completo o recomeça.
 
 **L35. Sem altitude.** O item de altitude do roteiro não foi feito; as camadas
-de enchente já embutem o terreno nos dois cenários usados.
+de enchente já embutem o terreno nos cenários oferecidos.
+
+**L66. Os mapas de enchente simulados são simples.** Fora o `observed_2024`, os
+mapas de Porto Alegre são simulações hidrostáticas da UFRGS/IPH, até os das cheias
+passadas. A fonte não diz se eles consideram muro, comportas e bombas, nem quanto
+podem errar. O glossário dela descreve alguns com outro nível que não o do nome;
+os nomes foram confirmados pelas áreas, cada uma contendo a do nível abaixo (941
+anúncios comparados em 28/12/2026). Medir leva cerca de um minuto por mapa para
+4.000 anúncios.
 
 **L63. Uma região gerada é um ponto de partida.** Os bairros são os que o IBGE
 registrou no Censo 2022, que podem diferir da lei atual da cidade. Os sites são
-conferidos com uma página de apartamentos para alugar, naquele dia: um site que
-ali só vende, ou que não tinha nada no dia, fica de fora. Um site de plataforma
+conferidos com uma página de apartamentos para alugar (à venda, quando o site
+nunca aluga), naquele dia: um site que ali só vende, ou que não tinha nada no dia,
+fica de fora. Um site de plataforma
 compartilhada nunca é encontrado sozinho.
 
 ## Nota (`src/househunter/scoring.py`, `rank.py`)

@@ -291,6 +291,15 @@ def run_score(
             # New listings would escape the per-building limit: group them first.
             report("new listings since the last dedup: running dedup first")
             run_dedup(cfg, store=store, report=report)
+        measured_maps = store.flood_layers()
+        missing = [m for m in cfg.flood_maps if m not in measured_maps]
+        # Without any coordinates there is nothing to measure.
+        located = (store.location(x.key) or {} for x in store.active())
+        if cfg.flood_enabled and missing and any(loc.get("lat") is not None for loc in located):
+            report(
+                f"no distance measured to {', '.join(missing)}: run house-hunter flood "
+                "(until then the flood distance is to confirm)"
+            )
         ranked, ungrouped = rank(cfg, store)
         store.replace_results(
             [

@@ -186,12 +186,21 @@ version of the file, only its size is compared); a run that ends before
 the file is complete starts it again.
 
 **L35. No elevation.** The roadmap's elevation item was not done; the flood
-layers already encode the terrain for the two scenarios used.
+layers already encode the terrain for the scenarios offered.
+
+**L66. The simulated flood maps are simple.** Except for `observed_2024`, the maps
+of Porto Alegre are hydrostatic simulations by UFRGS/IPH, even the ones of past
+floods. The publisher does not say whether they take walls, gates and pumps into
+account, nor how far off they may be. Its glossary describes some of them with
+another level than their name; the names were confirmed by the areas, each one
+containing the area of the level below (941 listings compared on 2026-12-28).
+Measuring takes about a minute per map for 4,000 listings.
 
 **L63. A generated region is a starting point.** Its neighborhoods are the ones
 IBGE recorded in the 2022 Census, which can differ from the city's current law.
-The sites are checked with one page of apartments for rent, on that day: a site
-that only sells there, or had nothing that day, is left out. A site on a shared
+The sites are checked with one page of apartments for rent (for sale, when the
+site never rents), on that day: a site that only sells there, or had nothing that
+day, is left out. A site on a shared
 platform is never found by itself.
 
 ## Score (`src/househunter/scoring.py`, `rank.py`)

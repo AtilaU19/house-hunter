@@ -8,7 +8,7 @@ import pytest
 import yaml
 
 from househunter.cli import main
-from househunter.config import ConfigError, load_config
+from househunter.config import ConfigError, FloodMap, load_config
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE = ROOT / "config" / "example.yaml"
@@ -37,7 +37,7 @@ def test_example_config_is_valid():
     assert cfg.region.id == "porto_alegre"
     assert sum(cfg.weights.values()) == 100
     assert [t.label for t in cfg.tiers] == ["P1", "P2", "P3"]
-    assert cfg.flood_min_distance_m == {"observed_2024": 350, "simulation_5_3m": 150}
+    assert cfg.flood_maps == {"observed_2024": FloodMap(350), "simulation_5_3m": FloodMap(150)}
 
 
 def test_example_config_carries_no_personal_output():
@@ -69,12 +69,13 @@ def test_rent_requires_monthly_total(tmp_path):
     assert "max_monthly_total is required" in problems(d, tmp_path)
 
 
-def test_buy_requires_price_and_buy_criteria(tmp_path):
+def test_buy_requires_a_price_and_known_criteria(tmp_path):
     d = example()
     d["search"]["mode"] = "buy"
+    d["scoring"]["weights"]["view"] = 0
     text = problems(d, tmp_path)
     assert "max_price is required" in text
-    assert "'budget' is not a buy criterion" in text
+    assert "'view' is not a criterion" in text and "'budget'" not in text
 
 
 def test_valid_buy_config(tmp_path):
@@ -126,15 +127,51 @@ def test_place_outside_region(tmp_path):
 
 def test_unknown_flood_layer(tmp_path):
     d = example()
-    d["flood"]["min_distance_m"]["tsunami"] = 10
-    assert "'tsunami' is not a flood layer" in problems(d, tmp_path)
+    d["flood"]["maps"]["tsunami"] = {}
+    text = problems(d, tmp_path)
+    assert "'tsunami' is not a flood map of porto_alegre (observed_2024, " in text
 
 
-def test_flood_threshold_override(tmp_path):
+@pytest.mark.parametrize("name", ["example.yaml", "example-buy.yaml"])
+def test_a_search_of_either_type_chooses_its_flood_maps(tmp_path, name):
+    d = yaml.safe_load((ROOT / "config" / name).read_text(encoding="utf-8"))
+    maps = {"flood_1941": {"min_distance_m": 0}, "simulation_6_0m": {"required": False}}
+    d["flood"] = {"maps": {**maps, "flood_1967": None}}
+    chosen = load(d, tmp_path).flood_maps
+    assert chosen == {
+        "flood_1941": FloodMap(0),
+        "simulation_6_0m": FloodMap(150, required=False),
+        "flood_1967": FloodMap(150),
+    }
+    d["flood"] = {"min_distance_m": {"observed_2024": 500}}  # the short form
+    assert load(d, tmp_path).flood_maps == {"observed_2024": FloodMap(500)}
+    d["flood"] = {"enabled": True}  # none chosen: the region's default maps
+    assert list(load(d, tmp_path).flood_maps) == ["observed_2024", "simulation_5_3m"]
+
+
+@pytest.mark.parametrize(
+    "flood, message",
+    [
+        ({"maps": {}}, "flood.maps is empty"),
+        ({"maps": {"flood_1941": {}}, "min_distance_m": {}}, "either maps or min_distance_m"),
+        ({"maps": {"flood_1941": {"distance": 5}}}, "flood.maps.flood_1941.distance is not a key"),
+        ({"maps": {"flood_1941": 5}}, "'flood.maps.flood_1941' must be a mapping"),
+        ({"maps": {"flood_1941": {"min_distance_m": None}}}, "flood.maps.flood_1941.min_dist"),
+        ({"maps": {"flood_1941": {"required": "no"}}}, "required must be true or false"),
+    ],
+)
+def test_flood_map_mistakes_are_reported(tmp_path, flood, message):
     d = example()
-    d["flood"]["min_distance_m"] = {"observed_2024": 500}
-    cfg = load(d, tmp_path)
-    assert cfg.flood_min_distance_m == {"observed_2024": 500, "simulation_5_3m": 150}
+    d["flood"] = flood
+    assert message in problems(d, tmp_path)
+
+
+def test_flood_points_need_a_flood_map(tmp_path):
+    d = example()
+    d["scoring"]["weights"] = {"flood": 100}
+    assert load(d, tmp_path).weights == {"flood": 100}
+    d["flood"] = {"enabled": False}
+    assert "scoring.weights has flood" in problems(d, tmp_path)
 
 
 def test_unknown_region(tmp_path):
@@ -205,7 +242,7 @@ def region_problems(tmp_path: Path, mutate=None, raw: str | None = None) -> str:
         (lambda d: d["search"].update(mode=["rent"]), "search.mode must be one of"),
         (lambda d: d["search"].update(mode={"a": 1}), "search.mode must be one of"),
         (
-            lambda d: d["flood"].update(min_distance_m=350),
+            lambda d: d.update(flood={"min_distance_m": 350}),
             "'flood.min_distance_m' must be a mapping",
         ),
         (

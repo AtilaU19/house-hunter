@@ -57,10 +57,16 @@ def _summary(cfg: Config) -> str:
         for t in cfg.tiers
     )
     flood = (
-        ", ".join(f"{k} >= {v:g} m" for k, v in cfg.flood_min_distance_m.items())
+        ", ".join(
+            f"{k} >= {v.min_distance_m:g} m" + ("" if v.required else " (score only)")
+            for k, v in cfg.flood_maps.items()
+        )
         if cfg.flood_enabled
         else "disabled"
     )
+    others = [k for k in cfg.region.flood_layers if k not in cfg.flood_maps]
+    if others:
+        flood += f"; other maps of the region: {', '.join(others)}"
     return "\n".join(
         [
             f"Configuration OK: {cfg.path}",

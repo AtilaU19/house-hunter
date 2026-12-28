@@ -17,14 +17,68 @@ neighborhoods:
   name_field: NOME
   license: CC BY (Prefeitura de Porto Alegre, dadosabertos.poa.br)
 
-# Flood layers. Distances are measured from each property to each layer.
+# Flood maps a search can choose from, each with its own minimum distance. The ones
+# without "default: false" are used when a search chooses none. The numbers are the
+# water level in the city; every simulation is hydrostatic (the ground below that level).
 flood_layers:
   observed_2024:
     name: Flood extent observed on 2024-05-06
+    name_pt: Área atingida em maio de 2024 (observada em 06/05)
     default_min_distance_m: 350
   simulation_5_3m:
-    name: Hydrostatic simulation, 5.3 m water level
+    name: Flood of May 2024, 5.30 m (simulated)
+    name_pt: Cheia de maio de 2024, 5,30 m (simulada)
     default_min_distance_m: 150
+  flood_2015:
+    name: Flood of 2015, 2.94 m (simulated)
+    name_pt: Cheia de 2015, 2,94 m (simulada)
+    default_min_distance_m: 150
+    default: false
+  flood_1967:
+    name: Flood of 1967, 3.13 m (simulated)
+    name_pt: Cheia de 1967, 3,13 m (simulada)
+    default_min_distance_m: 150
+    default: false
+  flood_2023_sep:
+    name: Flood of September 2023, 3.18 m (simulated)
+    name_pt: Cheia de setembro de 2023, 3,18 m (simulada)
+    default_min_distance_m: 150
+    default: false
+  flood_2023_nov:
+    name: Flood of November 2023, 3.46 m (simulated)
+    name_pt: Cheia de novembro de 2023, 3,46 m (simulada)
+    default_min_distance_m: 150
+    default: false
+  flood_1941:
+    name: Flood of 1941, 4.75 m (simulated)
+    name_pt: Cheia de 1941, 4,75 m (simulada)
+    default_min_distance_m: 150
+    default: false
+  simulation_5_0m:
+    name: Scenario with the water at 5.00 m
+    name_pt: Cenário com a água a 5,00 m
+    default_min_distance_m: 150
+    default: false
+  simulation_5_5m:
+    name: Scenario with the water at 5.50 m
+    name_pt: Cenário com a água a 5,50 m
+    default_min_distance_m: 150
+    default: false
+  simulation_6_0m:
+    name: Scenario with the water at 6.00 m
+    name_pt: Cenário com a água a 6,00 m
+    default_min_distance_m: 150
+    default: false
+  simulation_6_5m:
+    name: Scenario with the water at 6.50 m
+    name_pt: Cenário com a água a 6,50 m
+    default_min_distance_m: 150
+    default: false
+  simulation_7_0m:
+    name: Scenario with the water at 7.00 m
+    name_pt: Cenário com a água a 7,00 m
+    default_min_distance_m: 150
+    default: false
 flood_dataset:
   name: UFRGS/IPH flood mapping, version 1.4
   url: https://zenodo.org/records/14617475
@@ -37,6 +91,19 @@ flood_dataset:
     observed_2024: analise_ada_inundacao_20240506
     # Hydrostatic simulation of the 2024 peak level (5.30 m).
     simulation_5_3m: poa_inundacao_2024_530cm
+    # Same method, other levels. The levels are the ones in the table names: each area
+    # contains the one of the level below (checked on 2026-12-28), while some
+    # descriptions in the publisher's glossary give another level.
+    flood_2015: poa_inundacao_2015_294cm
+    flood_1967: poa_inundacao_1967_313cm
+    flood_2023_sep: poa_inundacao_2023_set_318cm
+    flood_2023_nov: poa_inundacao_2023_nov_346cm
+    flood_1941: poa_inundacao_1941_475cm
+    simulation_5_0m: poa_inundacao_simulada_500cm
+    simulation_5_5m: poa_inundacao_simulada_550cm
+    simulation_6_0m: poa_inundacao_simulada_600cm
+    simulation_6_5m: poa_inundacao_simulada_650cm
+    simulation_7_0m: poa_inundacao_simulada_700cm
 
 # Real sales (property transfer tax, ITBI), the price reference of buy searches
 # with price_reference.source: sales. The city publishes one file per year; the

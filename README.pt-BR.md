@@ -75,8 +75,8 @@ extrai as características do texto. `house-hunter dedup` descobre quais anúnci
 são o mesmo imóvel (em vários sites, ou duas vezes no mesmo) e quais ficam no
 mesmo prédio. `house-hunter locate` põe cada anúncio no seu bairro oficial a
 partir das coordenadas, e `house-hunter flood` mede a distância dele a cada
-camada de enchente (os dois baixam uma vez as camadas públicas para a pasta de
-camadas). `house-hunter prices` transforma as vendas reais da cidade numa
+mapa de enchente que a busca escolheu (os dois baixam uma vez as camadas
+públicas para a pasta de camadas; veja [Mapas de enchente](#mapas-de-enchente)). `house-hunter prices` transforma as vendas reais da cidade numa
 referência de preço por m² para cada bairro, nas buscas de compra que a pedem
 (veja [Buscas de compra](#buscas-de-compra)). `house-hunter transit` encontra a
 linha direta de cada anúncio até os locais que pedem uma (veja
@@ -153,12 +153,54 @@ pontos de `access`. Um anúncio sem coordenadas fica a confirmar.
 novo depois de 30 dias, e a planilha mostra a linha, os minutos estimados de porta
 a porta e onde embarcar.
 
+## Mapas de enchente
+
+O arquivo da região oferece mapas, e cada busca, de aluguel ou de compra, escolhe
+os que importam em `flood.maps`, cada um com a própria exigência:
+
+```yaml
+flood:
+  enabled: true
+  maps:
+    observed_2024: {min_distance_m: 350}                    # mais perto reprova
+    flood_1941: {min_distance_m: 0}                         # só dentro da área reprova
+    simulation_6_0m: {min_distance_m: 200, required: false} # só conta pontos
+```
+
+Sem `min_distance_m`, o mapa usa a distância padrão da região. Sem `maps`, a
+busca usa os mapas padrão da região. `min_distance_m: {observed_2024: 350}` logo
+abaixo de `flood` é uma forma curta, só com as distâncias: ela também escolhe, então
+um mapa que ela não cita não é usado.
+
+Com pontos em `scoring.weights.flood`, um imóvel não ganha nenhum na distância
+mínima (ou mais perto) e ganha todos a partir de três vezes essa distância; vale o
+mapa em que ele está pior. Um mapa com `required: false` não reprova ninguém.
+Depois de escolher outros mapas, rode `house-hunter flood` de novo: até lá a
+distância deles fica a confirmar.
+
+Porto Alegre oferece estes; `house-hunter check-config` também os lista:
+
+| Mapa | O que mostra |
+|---|---|
+| `observed_2024` | a área atingida em maio de 2024, observada no dia 6 (mapa padrão) |
+| `simulation_5_3m` | o nível de maio de 2024, 5,30 m, simulado (mapa padrão) |
+| `flood_2015`, `flood_1967`, `flood_2023_sep`, `flood_2023_nov`, `flood_1941` | os níveis dessas cheias, 2,94, 3,13, 3,18, 3,46 e 4,75 m, simulados |
+| `simulation_5_0m`, `simulation_5_5m`, `simulation_6_0m`, `simulation_6_5m`, `simulation_7_0m` | cenários com a água nesse nível |
+
+## Os mesmos critérios em aluguel e compra
+
+Locais, mapas de enchente, bairros, `max_condo_fee`, `min_discount_pct` e todos os
+critérios de nota funcionam nos dois tipos de busca. Só o preço muda: o teto do
+total mensal (`max_monthly_total`) é do aluguel, e os tetos do preço pedido e a
+referência por vendas reais são da compra. Numa busca de aluguel, o desconto
+compara o aluguel por m² com o dos anúncios do bairro.
+
 ## Buscas de compra
 
-Com `search.mode: buy`, o preço pedido toma o lugar do total mensal. Todos os
-filtros abaixo são opcionais:
+Com `search.mode: buy`, o preço pedido toma o lugar do total mensal. `max_price` é
+obrigatório; o resto é opcional:
 
-- `max_price`, e um `max_price_with_parking` maior.
+- um `max_price_with_parking` maior.
 - `min_discount_pct`: quanto o preço por m² precisa estar abaixo da referência
   do bairro, com um `min_discount_pct_with_parking` menor.
 - `max_condo_fee`, e `max_condo_fee_exception`: um condomínio entre os dois é
@@ -223,7 +265,7 @@ errado nunca passa em silêncio.
 
 A busca define a modalidade (`rent` para aluguel ou `buy` para compra), os
 filtros obrigatórios, os locais que precisam ficar acessíveis, as faixas de
-prioridade de bairro, as distâncias mínimas da enchente, os pesos do score
+prioridade de bairro, os mapas de enchente e suas distâncias, os pesos do score
 (somando 100) e os sites a consultar. Por padrão, um bairro que nenhuma faixa
 cita ainda passa, com menos pontos; com `neighborhoods.only_listed: true` ele é
 reprovado.

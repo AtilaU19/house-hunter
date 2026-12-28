@@ -23,6 +23,7 @@ from househunter.collectors import supports_mode
 from househunter.config import (
     PROPERTY_TYPES,
     SCORE_CRITERIA,
+    USUAL_CRITERIA,
     ConfigError,
     Region,
     load_config,
@@ -164,15 +165,21 @@ _PT: dict[str, str] = {
     "q_excluded": "Bairros a excluir, separados por vírgula (vazio = nenhum)",
     "h_excluded": "Imóveis nesses bairros falham. Eles não podem estar em nenhum nível.",
     "q_flood_use": "Usar o critério de enchente? (s/n)",
-    "h_flood_use": "Mede a distância das áreas alagadas e dos cenários de enchente.",
+    "h_flood_use": "Mede a distância das áreas alagadas e dos cenários de enchente que escolher.",
+    "flood_intro": "Mapas desta região (* = os usados quando não se escolhe):",
+    "q_flood_maps": "Mapas, números separados por vírgula (vazio = os com *; todos = todos)",
+    "h_flood_maps": "Cada mapa é uma cheia que aconteceu ou um cenário. Escolha os que importam.",
     "q_flood_dist": "Distância mínima em metros de: {layer}",
-    "h_flood_dist": "Imóveis mais perto que isso falham. Vazio usa o padrão da região.",
+    "h_flood_dist": "0 = basta estar fora da área. Vazio usa o padrão da região.",
+    "q_flood_required": "Eliminar imóveis mais perto que isso? (s/n)",
+    "h_flood_required": "n = o mapa não elimina ninguém, só conta nos pontos de enchente.",
     "q_importance": "Importância de: {desc} (0 a 5)",
     "h_importance": "0 = ignorar, 5 = o mais importante. Os pontos são divididos para somar 100.",
-    "crit_budget": "orçamento: quão abaixo do teto mensal fica o total",
+    "crit_budget": "orçamento: quão abaixo do teto fica o valor",
+    "crit_flood": "enchente: quão longe fica dos mapas escolhidos",
     "crit_neighborhood": "bairro: a posição do bairro nos níveis de prioridade",
     "crit_access": "acesso: chegar ao lugar que importa, perto ou de ônibus direto",
-    "crit_price_per_m2": "preço por m²: aluguel por m² comparado com os outros",
+    "crit_price_per_m2": "preço por m²: comparado com a referência do bairro",
     "crit_parking": "vaga de garagem",
     "crit_extra_bathroom": "segundo banheiro",
     "crit_elevator_or_low_floor": "elevador ou andar baixo",
@@ -182,6 +189,10 @@ _PT: dict[str, str] = {
     "skipped": "Critérios deixados de fora: {names}",
     "skip_access": "acesso (nenhum lugar cadastrado)",
     "skip_condo": "condomínio (sem condomínio máximo)",
+    "skip_flood": "enchente (nenhum mapa escolhido)",
+    "extras_intro": "Outros critérios que também podem contar pontos:",
+    "q_extras": "Critérios a acrescentar, números separados por vírgula (vazio = nenhum)",
+    "h_extras": "São mais usados no outro tipo de busca, mas funcionam nos dois.",
     "skip_neighborhood": "bairro (nenhum bairro nomeado)",
     "q_sites": "Sites, números ou nomes, separados por vírgula (vazio ou todos = todos)",
     "sites_intro": "Sites desta região:",
@@ -216,6 +227,7 @@ _PT: dict[str, str] = {
     "f_min_discount_pct": "desconto de {value}% ou mais",
     "f_min_discount_pct_with_parking": "desconto de {value}% ou mais com vaga",
     "flood_from": "{value} m de {layer}",
+    "flood_score_only": " (só pontua)",
     "flood_off": "sem critério de enchente",
     "lab_tiers": "Bairros",
     "lab_weights": "Pesos",
@@ -360,15 +372,21 @@ _EN: dict[str, str] = {
     "q_excluded": "Neighborhoods to exclude, separated by commas (empty = none)",
     "h_excluded": "Listings in these neighborhoods fail. They cannot be in any tier.",
     "q_flood_use": "Use the flood criterion? (y/n)",
-    "h_flood_use": "Measures the distance from flooded areas and flood scenarios.",
+    "h_flood_use": "Measures the distance from the flooded areas and flood scenarios you choose.",
+    "flood_intro": "Maps of this region (* = the ones used when none is chosen):",
+    "q_flood_maps": "Maps, numbers separated by commas (empty = the ones with *; all = all)",
+    "h_flood_maps": "Each map is a flood that happened or a scenario. Choose the ones that matter.",
     "q_flood_dist": "Minimum distance in meters from: {layer}",
-    "h_flood_dist": "Listings closer than this fail. Empty uses the region's default.",
+    "h_flood_dist": "0 = being outside the area is enough. Empty uses the region's default.",
+    "q_flood_required": "Drop listings closer than that? (y/n)",
+    "h_flood_required": "n = the map drops nothing, it only counts in the flood points.",
     "q_importance": "Importance of: {desc} (0 to 5)",
     "h_importance": "0 = ignore, 5 = the most important. The points are split to add up to 100.",
-    "crit_budget": "budget: how far below your monthly ceiling the total is",
+    "crit_budget": "budget: how far below your ceiling the amount is",
+    "crit_flood": "flood: how far it is from the chosen maps",
     "crit_neighborhood": "neighborhood: the neighborhood's priority tier",
     "crit_access": "access: reaching a place that matters, close or by a direct bus",
-    "crit_price_per_m2": "price per m²: rent per m² compared with the others",
+    "crit_price_per_m2": "price per m²: compared with the neighborhood reference",
     "crit_parking": "parking space",
     "crit_extra_bathroom": "second bathroom",
     "crit_elevator_or_low_floor": "elevator or low floor",
@@ -378,6 +396,10 @@ _EN: dict[str, str] = {
     "skipped": "Criteria left out: {names}",
     "skip_access": "access (no place added)",
     "skip_condo": "condo fee (no maximum condo fee)",
+    "skip_flood": "flood (no map chosen)",
+    "extras_intro": "Other criteria that can count points too:",
+    "q_extras": "Criteria to add, numbers separated by commas (empty = none)",
+    "h_extras": "They are more common in the other type of search, but work in both.",
     "skip_neighborhood": "neighborhood (no neighborhood named)",
     "q_sites": "Sites, numbers or names, separated by commas (empty or all = all)",
     "sites_intro": "Sites of this region:",
@@ -412,6 +434,7 @@ _EN: dict[str, str] = {
     "f_min_discount_pct": "discount of {value}% or more",
     "f_min_discount_pct_with_parking": "discount of {value}% or more with parking",
     "flood_from": "{value} m from {layer}",
+    "flood_score_only": " (score only)",
     "flood_off": "no flood criterion",
     "lab_tiers": "Neighborhoods",
     "lab_weights": "Weights",
@@ -637,7 +660,9 @@ def _unique_place(taken: set[str]) -> Callable[[str], str]:
     return parse
 
 
-def _sites_parser(sources: list[str], all_words: tuple[str, ...]) -> Callable[[str], list[str]]:
+def _sites_parser(
+    sources: list[str], all_words: tuple[str, ...], error: str = "err_site"
+) -> Callable[[str], list[str]]:
     """Numbers from the list or names, separated by commas; "all" takes every site."""
 
     def parse(raw: str) -> list[str]:
@@ -653,7 +678,7 @@ def _sites_parser(sources: list[str], all_words: tuple[str, ...]) -> Callable[[s
             elif token.casefold() in {s.casefold() for s in sources}:
                 site = next(s for s in sources if s.casefold() == token.casefold())
             else:
-                raise _Invalid("err_site", name=token)
+                raise _Invalid(error, name=token)
             if site not in chosen:
                 chosen.append(site)
         if not chosen:
@@ -713,9 +738,14 @@ class _Reader:
     """Asks one question at a time and repeats it until the answer is usable."""
 
     def __init__(
-        self, texts: dict[str, str], ask: Callable[[str], str], say: Callable[[str], None]
+        self,
+        texts: dict[str, str],
+        ask: Callable[[str], str],
+        say: Callable[[str], None],
+        language: str,
     ):
         self.t = texts
+        self.language = language
         self._ask = ask
         self._say = say
 
@@ -806,7 +836,7 @@ def _ask_budget(
     t = r.t
     if mode == "rent":
         value = r.answer(t["q_budget_rent"], _at_least(MIN_RENT), help_key="h_budget_rent")
-        return {"max_monthly_total": value}, None
+        return {"max_monthly_total": value, **_ask_condo_and_discount(r)}, None
 
     filters: dict[str, Any] = {}
     max_price = r.answer(t["q_max_price"], _at_least(MIN_PRICE), help_key="h_max_price")
@@ -816,7 +846,20 @@ def _ask_budget(
     )
     if with_parking is not None:
         filters["max_price_with_parking"] = with_parking
+    filters.update(_ask_condo_and_discount(r))
 
+    price_ref: dict[str, Any] = {"source": "listings"}
+    if region.sales is not None:
+        use_sales = r.yes_no(t["q_price_ref"], help_key="h_price_ref", default=True)
+        if use_sales:
+            price_ref = {"source": "sales", "months": 18, "min_samples": 5}
+    return filters, price_ref
+
+
+def _ask_condo_and_discount(r: _Reader) -> dict[str, Any]:
+    """The optional ceilings both types of search can use."""
+    t = r.t
+    filters: dict[str, Any] = {}
     condo = r.answer(t["q_max_condo"], _non_negative, help_key="h_max_condo", default=None)
     if condo is not None:
         filters["max_condo_fee"] = condo
@@ -839,13 +882,7 @@ def _ask_budget(
         )
         if min_disc_parking is not None:
             filters["min_discount_pct_with_parking"] = min_disc_parking
-
-    price_ref: dict[str, Any] = {"source": "listings"}
-    if region.sales is not None:
-        use_sales = r.yes_no(t["q_price_ref"], help_key="h_price_ref", default=True)
-        if use_sales:
-            price_ref = {"source": "sales", "months": 18, "min_samples": 5}
-    return filters, price_ref
+    return filters
 
 
 def _ask_basics(r: _Reader) -> dict[str, Any]:
@@ -938,26 +975,60 @@ def _ask_flood(r: _Reader, region: Region) -> dict[str, Any]:
         return {"enabled": False}
     if not r.yes_no(t["q_flood_use"], help_key="h_flood_use", default=True):
         return {"enabled": False}
-    distances: dict[str, float] = {}
-    for layer in region.flood_layers.values():
-        distances[layer.id] = r.answer(
-            t["q_flood_dist"].format(layer=layer.name),
+    maps: dict[str, dict[str, Any]] = {}
+    for layer_id in _ask_flood_maps(r, region):
+        layer = region.flood_layers[layer_id]
+        meters = r.answer(
+            t["q_flood_dist"].format(layer=layer.shown(r.language)),
             _non_negative,
             help_key="h_flood_dist",
             default=layer.default_min_distance_m,
         )
-    return {"enabled": True, "min_distance_m": distances}
+        required = r.yes_no(t["q_flood_required"], help_key="h_flood_required", default=True)
+        maps[layer_id] = {"min_distance_m": meters, "required": required}
+    return {"enabled": True, "maps": maps}
+
+
+def _ask_flood_maps(r: _Reader, region: Region) -> list[str]:
+    """The ids of the maps to use, out of the ones the region offers."""
+    t = r.t
+    layers = list(region.flood_layers.values())
+    if len(layers) == 1:
+        return [layers[0].id]
+    r.say(t["flood_intro"])
+    for i, layer in enumerate(layers, 1):
+        r.say(f"  {i}. {layer.shown(r.language)}{' *' if layer.default else ''}")
+    usual = [layer.id for layer in layers if layer.default]
+    return r.answer(
+        t["q_flood_maps"],
+        _sites_parser([layer.id for layer in layers], _all_words(t), "err_choice"),
+        help_key="h_flood_maps",
+        default=usual or _REQUIRED,
+        shown=", ".join(str(i) for i, layer in enumerate(layers, 1) if layer.default) or None,
+    )
+
+
+def _all_words(t: dict[str, str]) -> tuple[str, ...]:
+    return (t["all_word"], "all", "todos", "todas")
 
 
 def _ask_weights(
-    r: _Reader, mode: str, *, has_place: bool, has_condo: bool, has_names: bool
+    r: _Reader,
+    mode: str,
+    *,
+    has_place: bool,
+    has_condo: bool,
+    has_names: bool,
+    has_flood: bool,
 ) -> dict[str, int]:
     t = r.t
     criteria: list[str] = []
     skipped: list[str] = []
-    for name in SCORE_CRITERIA[mode]:
+    for name in USUAL_CRITERIA[mode]:
         if name == "access" and not has_place:
             skipped.append(t["skip_access"])
+        elif name == "flood" and not has_flood:
+            skipped.append(t["skip_flood"])
         elif name == "condo_fee" and not has_condo:
             skipped.append(t["skip_condo"])
         elif name == "neighborhood" and not has_names:
@@ -966,6 +1037,7 @@ def _ask_weights(
             criteria.append(name)
     if skipped:
         r.say(t["skipped"].format(names="; ".join(skipped)))
+    criteria += _ask_extras(r, mode, has_condo=has_condo)
     r.say(t["h_importance"])
 
     while True:
@@ -981,6 +1053,24 @@ def _ask_weights(
         if sum(importances.values()) > 0:
             return _split_100(importances)
         r.say(t["all_zero"])
+
+
+def _ask_extras(r: _Reader, mode: str, *, has_condo: bool) -> list[str]:
+    """Criteria more common in the other type of search, chosen from a list."""
+    t = r.t
+    extras = [c for c in SCORE_CRITERIA if c not in USUAL_CRITERIA[mode]]
+    if not has_condo:
+        extras = [c for c in extras if c != "condo_fee"]
+    r.say(t["extras_intro"])
+    for i, name in enumerate(extras, 1):
+        r.say(f"  {i}. {t['crit_' + name]}")
+    return r.answer(
+        t["q_extras"],
+        _sites_parser(extras, _all_words(t), "err_choice"),
+        help_key="h_extras",
+        default=[],
+        shown=t["none_word"],
+    )
 
 
 def _importance(raw: str) -> int:
@@ -1010,10 +1100,9 @@ def _ask_sites(r: _Reader, region: Region, mode: str) -> list[str]:
     r.say(t["sites_intro"])
     for i, source in enumerate(sources, 1):
         r.say(f"  {i}. {source}")
-    all_words = (t["all_word"], "all", "todos", "todas")
     return r.answer(
         t["q_sites"],
-        _sites_parser(sources, all_words),
+        _sites_parser(sources, _all_words(t)),
         help_key="h_sites",
         default=sources,
         shown=t["all_word"],
@@ -1033,12 +1122,15 @@ def _filters_text(filters: dict[str, Any], t: dict[str, str]) -> str:
     return "; ".join(parts)
 
 
-def _flood_text(flood: dict[str, Any], region: Region, t: dict[str, str]) -> str:
+def _flood_text(flood: dict[str, Any], region: Region, t: dict[str, str], language: str) -> str:
     if not flood["enabled"]:
         return t["flood_off"]
     return "; ".join(
-        t["flood_from"].format(value=_show(meters), layer=region.flood_layers[layer].name)
-        for layer, meters in flood["min_distance_m"].items()
+        t["flood_from"].format(
+            value=_show(asked["min_distance_m"]), layer=region.flood_layers[layer].shown(language)
+        )
+        + ("" if asked["required"] else t["flood_score_only"])
+        for layer, asked in flood["maps"].items()
     )
 
 
@@ -1066,7 +1158,7 @@ def _show_summary(r: _Reader, doc: dict[str, Any], mode: str, region: Region, ta
         (t["lab_name"], doc["search"]["name"]),
         (t["lab_budget"], budget),
         (t["lab_filters"], _filters_text(f, t)),
-        (t["lab_flood"], _flood_text(doc["flood"], region, t)),
+        (t["lab_flood"], _flood_text(doc["flood"], region, t, r.language)),
         (t["lab_places"], ", ".join(p["name"] for p in doc["places"]) or t["none_word"]),
         (t["lab_tiers"], tiers),
         (t["lab_weights"], weights),
@@ -1108,6 +1200,7 @@ def _collect(r: _Reader, regions: list[Region], language: str, target: Path) -> 
         has_place=bool(places),
         has_condo="max_condo_fee" in filters_budget,
         has_names=named,
+        has_flood=flood["enabled"],
     )
     sites = _ask_sites(r, region, mode)
     sheet = _ask_sheet(r)
@@ -1205,7 +1298,7 @@ def run_wizard(
     if not target.parent.is_dir():
         raise WizardError(texts["no_folder"].format(path=target.parent))
     regions = _load_regions(regions_dir, texts)
-    reader = _Reader(texts, ask, say)
+    reader = _Reader(texts, ask, say, language)
     try:
         doc = _collect(reader, regions, language, target)
         if not reader.yes_no(texts["q_confirm"], help_key="h_confirm", default=True):
