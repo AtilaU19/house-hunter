@@ -261,36 +261,29 @@ def _on_segment(px: float, py: float, ax: float, ay: float, bx: float, by: float
     )
 
 
-def _on_ring(px: float, py: float, ring: Ring) -> bool:
-    for (ax, ay), (bx, by) in zip(ring, ring[1:] + ring[:1], strict=True):
-        if _on_segment(px, py, ax, ay, bx, by):
-            return True
-    return False
-
-
-def _ray_crossing_inside(px: float, py: float, ring: Ring) -> bool:
-    """Even-odd rule for one ring; the ring closes itself if it is not closed."""
+def _place_in_ring(px: float, py: float, ring: Ring) -> tuple[bool, bool]:
+    """(on an edge, inside by the even-odd rule). The ring closes itself if it is
+    not closed. An edge entirely above or below the point can neither hold it nor
+    be crossed by the ray, so it is skipped first: most edges of a large ring are."""
+    low, high = py - _EDGE_EPS, py + _EDGE_EPS
     inside = False
-    n = len(ring)
-    j = n - 1
-    for i in range(n):
-        xi, yi = ring[i]
-        xj, yj = ring[j]
-        if (yi > py) != (yj > py) and px < (xj - xi) * (py - yi) / (yj - yi) + xi:
+    for (ax, ay), (bx, by) in zip(ring, ring[1:] + ring[:1], strict=True):
+        if (ay > high and by > high) or (ay < low and by < low):
+            continue
+        if _on_segment(px, py, ax, ay, bx, by):
+            return True, False
+        if (ay > py) != (by > py) and px < (bx - ax) * (py - ay) / (by - ay) + ax:
             inside = not inside
-        j = i
-    return inside
+    return False, inside
 
 
 def _polygon_contains(px: float, py: float, polygon: Polygon) -> bool:
     if not polygon or not polygon[0]:
         return False
-    for ring in polygon:
-        if _on_ring(px, py, ring):
-            return True
-    if not _ray_crossing_inside(px, py, polygon[0]):
-        return False
-    return not any(_ray_crossing_inside(px, py, hole) for hole in polygon[1:])
+    places = [_place_in_ring(px, py, ring) for ring in polygon]
+    if any(on_edge for on_edge, _ in places):
+        return True
+    return places[0][1] and not any(inside for _, inside in places[1:])
 
 
 def point_in_multipolygon(lat: float, lon: float, mp: MultiPolygon) -> bool:
