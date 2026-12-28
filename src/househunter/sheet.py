@@ -43,6 +43,8 @@ COLUMNS: list[tuple[str, str, str]] = [
     ("passes", "Passes the filters", "Passa nos filtros"),
     ("tier", "Tier", "Faixa"),
     ("neighborhood", "Neighborhood (official)", "Bairro (oficial)"),
+    # As the site wrote it, unchecked: shown only, never scored or filtered.
+    ("neighborhood_listing", "Neighborhood (listing)", "Bairro (anúncio)"),
     ("address", "Address", "Endereço"),
     ("price", "Rent / price", "Aluguel / preço"),
     ("condo_fee", "Condo fee", "Condomínio"),
@@ -187,6 +189,7 @@ def build_rows(cfg: Config, store: StateStore) -> list[dict[str, Any]]:
             "passes": result["passes"] and not entry["capped"],
             "tier": result["tier"],
             "neighborhood": location.get("neighborhood"),
+            "neighborhood_listing": (here.neighborhood or "").strip() or None,
             "address": _address(here),
             "price": price,
             "condo_fee": here.condo_fee,

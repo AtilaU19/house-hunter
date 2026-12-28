@@ -480,3 +480,55 @@ def test_every_score_label_has_a_portuguese_name():
     assert "elevator or floor" in labels and "condition" in labels
     untranslated = sorted(x for x in labels if _label(x, "pt-BR") == x)
     assert untranslated == []
+
+
+def test_the_neighborhood_in_the_listing_is_shown_but_not_used(tmp_path):
+    base = cfg(tmp_path)
+    config = replace(base, excluded_neighborhoods=("Bairro Exemplo",))
+    placed = listing("1", neighborhood="Outro Nome")
+    unplaced = listing("2", neighborhood="Bairro Exemplo", lat=None, lon=None)
+    silent = listing("3", neighborhood=" ", lat=None, lon=None)
+    with StateStore(tmp_path / "s.sqlite") as store:
+        run = store.start_run("guarida")
+        for x in (placed, unplaced, silent):
+            store.record(run, x)
+        store.save_location(placed.key, placed.lat, placed.lon, "Cidade Baixa")
+        store.finish_run(run, complete=False)
+        run_score(config, store=store, report=lambda _: None)
+        run_sheet(config, store=store, report=lambda _: None)
+    table = read_xlsx(tmp_path / "out.xlsx", TAB)
+    at = table[0].index("Bairro (oficial)")
+    assert table[0][at + 1] == "Bairro (anúncio)"
+    assert by_id(table, "Bairro (oficial)") == {
+        "guarida:1": "Cidade Baixa",
+        "guarida:2": "N/I",
+        "guarida:3": "N/I",
+    }
+    assert by_id(table, "Bairro (anúncio)") == {
+        "guarida:1": "Outro Nome",
+        "guarida:2": "Bairro Exemplo",
+        "guarida:3": "N/I",
+    }
+    # The unchecked name neither excludes the property nor gives it points.
+    assert "bairro excluído" not in by_id(table, "Reprovado por")["guarida:2"]
+    assert "bairro" in by_id(table, "A confirmar")["guarida:2"].split("; ")
+    assert by_id(table, "Nota")["guarida:2"] == by_id(table, "Nota")["guarida:3"]
+
+
+def test_an_older_sheet_gets_the_new_column_at_the_end(tmp_path):
+    config = cfg(tmp_path)
+    path = tmp_path / "out.xlsx"
+    with StateStore(tmp_path / "s.sqlite") as store:
+        scored_state(store, listing("1", neighborhood="Bairro Exemplo"))
+        run_score(config, store=store, report=lambda _: None)
+        run_sheet(config, store=store, report=lambda _: None)
+        table = read_xlsx(path, TAB)  # as an older version wrote it, with notes
+        at = table[0].index("Bairro (anúncio)")
+        old = [row[:at] + row[at + 1 :] for row in table]
+        old = [old[0] + ["Notas"], old[1] + ["Gostei"]]
+        write_xlsx(path, {TAB: old})
+        run_sheet(config, store=store, report=lambda _: None)
+    after = read_xlsx(path, TAB)
+    assert after[0] == old[0] + ["Bairro (anúncio)"]
+    assert by_id(after, "Notas") == {"guarida:1": "Gostei"}
+    assert by_id(after, "Bairro (anúncio)") == {"guarida:1": "Bairro Exemplo"}

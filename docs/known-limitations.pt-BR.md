@@ -140,7 +140,10 @@ segundos, porque cada par é comparado.
 Overpass proíbe `/api/`, então nenhum dos dois é usado. Um anúncio sem
 coordenadas fica sem bairro e sem distância da enchente ("a confirmar").
 *Correção:* um serviço de geocodificação cujos termos e robots.txt permitam uso
-automatizado, ou uma camada de endereços dos dados abertos da prefeitura.
+automatizado, ou os eixos de logradouros dos dados abertos da prefeitura
+(faixas de numeração por trecho de rua). Os eixos foram conferidos em
+28/12/2026 e hoje localizariam poucos anúncios: os que não têm coordenadas em
+geral não informam a rua, ou informam a rua sem o número.
 
 **L32. As coordenadas dos sites dentro da região são aceitas.** Coordenadas
 fora dos limites da região são o ponto padrão de um site (um deles põe os
@@ -231,7 +234,9 @@ uma pessoa). Imóveis sem coordenadas não aparecem no mapa, só na planilha.
 **L47. Os anúncios da Leindecker não têm coordenadas.** Nem os cartões da busca
 nem a página do anúncio as trazem (o endereço é só o bairro), então o bairro
 oficial e a distância da enchente ficam a confirmar, e a faixa do bairro fica
-desconhecida.
+desconhecida. A planilha mostra o bairro que o site informa numa coluna
+própria, "Bairro (anúncio)": ele não é conferido e não conta na nota nem nos
+filtros.
 
 **L48. Os cartões da Leindecker são lidos de elementos renderizados da
 página**, que mudam com mais facilidade que dados: uma mudança de layout

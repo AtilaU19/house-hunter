@@ -178,6 +178,11 @@ do ar. Uma aba que já tem dados mas não tem a coluna ID não foi escrita pelo
 Caçador de Casas e é recusada, então uma planilha existente nunca é
 sobrescrita por engano.
 
+Duas colunas mostram o bairro: "Bairro (oficial)" vem do ponto no mapa e conta
+na nota e nos filtros; "Bairro (anúncio)" é o que o site informa, sem
+conferência, e só é mostrado. Uma coluna sua com o mesmo nome de uma coluna do
+Caçador de Casas é tratada como dele: renomeie-a antes.
+
 O arquivo `.xlsx` (`output.xlsx_path`) é sempre gravado, só com valores. Cada
 versão anterior fica guardada ao lado como `<nome>.<data-hora>.xlsx`, e um
 arquivo com algo que uma regravação só com valores perderia (fórmulas, células

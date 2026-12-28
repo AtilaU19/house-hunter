@@ -131,7 +131,9 @@ is compared.
 Overpass's disallows `/api/`, so neither is used. A listing without coordinates
 stays without neighborhood and flood distance ("to confirm").
 *Fix:* a geocoding service whose terms and robots.txt allow automated use, or
-an address layer from the city's open data.
+the city's open street axes (number ranges per street segment). The axes were
+checked on 2026-12-28 and would place few listings today: the ones without
+coordinates mostly state no street, or a street without a number.
 
 **L32. Site coordinates inside the region are trusted.** Coordinates outside
 the region's bounding box are a site's default point (one site puts listings it
@@ -219,7 +221,9 @@ Properties without coordinates are not on the map, only in the sheet.
 **L47. Leindecker listings have no coordinates.** Neither the search cards nor
 the listing page give them (the address is only the neighborhood), so their
 official neighborhood and flood distance stay to confirm, and the
-neighborhood tier is unknown.
+neighborhood tier is unknown. The sheet shows the neighborhood the site states
+in its own column, "Neighborhood (listing)": it is not checked, and it counts
+neither in the score nor in the filters.
 
 **L48. Leindecker cards are read from rendered page elements**, which change
 more easily than data: a layout change shows up as partial runs with the

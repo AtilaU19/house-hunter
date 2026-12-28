@@ -172,6 +172,11 @@ property that goes offline keeps its row, marked as offline. A tab that already
 has data but no ID column was not written by House Hunter and is refused, so an
 existing sheet is never overwritten by mistake.
 
+Two columns show the neighborhood: "Neighborhood (official)" comes from the
+map point and counts in the score and filters; "Neighborhood (listing)" is what
+the site states, unchecked, and is only shown. A column of yours with the name
+of a House Hunter column is taken as House Hunter's: rename it first.
+
 The `.xlsx` file (`output.xlsx_path`) is always written, with values only.
 Every previous version is kept next to it as `<name>.<date-time>.xlsx`, and a
 file with something a values-only rewrite would lose (formulas, merged cells,
