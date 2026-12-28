@@ -84,8 +84,11 @@ real pages on 2026-12-24 (saved locally, never committed); tests use invented
 pages with the same structure. A layout change shows up as partial runs with the
 reason in `house-hunter status`, not as wrong data.
 
-**L21. A fee printed as 0 is "to confirm".** This also hides a true zero (no
-condominium, for example) until someone confirms it.
+**L21. A price or fee printed as 0, or below R$ 5, is "to confirm".** Agencies
+type R$ 0.01 or R$ 1.00 when a value is unknown. This also hides a true zero (no
+condominium, for example) and a property tax of a few reais per month until
+someone confirms it. An area below 5 m² is not informed, for the same reason. A
+wrong value above these limits (a condominium fee of R$ 10) is kept as stated.
 
 **L57. "Other fees" are what each site states.** Guarida's are the
 service fee plus one twelfth of the yearly fire insurance, which its total

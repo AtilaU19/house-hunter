@@ -32,8 +32,8 @@ from househunter.collectors.base import (
     Search,
     completeness,
     count,
+    floor_area,
     mapping,
-    number,
     property_type,
     search_places,
     slug,
@@ -240,7 +240,7 @@ def _listing(article: list[Any], mode: str) -> Listing:
     for item in _find_all(article, "li"):
         label = text(_plain(item)) or ""
         if area is None and label.endswith("m²"):
-            area = number(label)
+            area = floor_area(label)
         if bedrooms is None and "dormitório" in label.lower():
             bedrooms = count(label)
         if parking is None and "vaga" in label.lower():
@@ -488,7 +488,7 @@ def parse_listing_page(html: str, code: str | None = None) -> ListingPage:
             title=text(node.get("name")),
             rent=price if kind == "rent" else None,
             sale_price=price if kind == "buy" else None,
-            area_m2=number(size.get("value")),
+            area_m2=floor_area(size.get("value")),
             bedrooms=count(node.get("numberOfRooms")),
             neighborhood=text(address.get("streetAddress")),
             city=text(address.get("addressLocality")),

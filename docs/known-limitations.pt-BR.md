@@ -91,8 +91,12 @@ reais em 24/12/2026 (salvas localmente, nunca commitadas); os testes usam
 páginas inventadas com a mesma estrutura. Uma mudança de layout aparece como
 rodadas parciais com o motivo em `house-hunter status`, não como dado errado.
 
-**L21. Uma taxa impressa como 0 fica "a confirmar".** Isso também esconde um
-zero verdadeiro (sem condomínio, por exemplo) até alguém confirmar.
+**L21. Um preço ou taxa impresso como 0, ou abaixo de R$ 5, fica "a
+confirmar".** Imobiliárias digitam R$ 0,01 ou R$ 1,00 quando não sabem o valor.
+Isso também esconde um zero verdadeiro (sem condomínio, por exemplo) e um IPTU de
+poucos reais por mês até alguém confirmar. Uma área abaixo de 5 m² fica como não
+informada, pelo mesmo motivo. Um valor errado acima desses limites (condomínio
+de R$ 10) é mantido como está no anúncio.
 
 **L57. As "Taxas" são o que cada site informa.** As da Guarida são a taxa
 de serviço mais um doze avos do seguro incêndio anual, que o total do site deixa

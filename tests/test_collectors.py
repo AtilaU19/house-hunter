@@ -18,7 +18,7 @@ import pytest
 
 from househunter import collectors
 from househunter.collect import run_collection
-from househunter.collectors import COLLECTORS, Search
+from househunter.collectors import COLLECTORS, Search, base
 from househunter.collectors import auxiliadora as aux
 from househunter.collectors import guarida as gu
 from househunter.collectors.base import (
@@ -1318,3 +1318,24 @@ def test_supports_mode_says_which_searches_a_site_can_run():
     assert collectors.supports_mode("leindecker", {}, "buy") is True
     assert collectors.supports_mode("agency", {"platform": "jetimob"}, "buy") is False
     assert collectors.supports_mode("agency", {}, "buy") is None  # no collector
+
+
+@pytest.mark.parametrize("value", [0, 0.01, "R$ 0,01", 1, "1,00", 4.99])
+def test_token_amounts_are_not_informed(value):
+    zeros: list[str] = []
+    assert base.stated_fee(value, "condo_fee", zeros) is None
+    assert zeros == ["condo_fee"]
+
+
+def test_small_but_possible_amounts_are_kept():
+    zeros: list[str] = []
+    assert base.stated_fee("R$ 5,00", "property_tax", zeros) == 5.0
+    assert base.stated_fee(None, "condo_fee", zeros) is None
+    assert zeros == []  # missing is not a zero
+
+
+@pytest.mark.parametrize(
+    "value,expected", [(0, None), (0.01, None), ("1", None), ("18 m²", 18.0), ("62,48", 62.48)]
+)
+def test_floor_area_refuses_token_values(value, expected):
+    assert base.floor_area(value) == expected

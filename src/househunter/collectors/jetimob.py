@@ -29,6 +29,7 @@ from urllib.parse import quote, urljoin, urlsplit
 
 from househunter.collectors.base import (
     APPROXIMATE_KEY,
+    MIN_STATED_FEE,
     RESULT_ERRORS,
     UNCONFIRMED_KEY,
     CollectorError,
@@ -38,9 +39,9 @@ from househunter.collectors.base import (
     completeness,
     coordinates,
     count,
+    floor_area,
     items,
     mapping,
-    number,
     property_type,
     text,
 )
@@ -75,11 +76,11 @@ def _flight_text(html: str) -> str:
 
 
 def cents(value: Any) -> float | None:
-    """A platform amount (whole cents) in reais. 0 and missing -> None: the
-    platform writes 0 both for "none" and for "not filled in"."""
+    """A platform amount (whole cents) in reais. 0, a token amount and missing ->
+    None: the platform writes 0 both for "none" and for "not filled in"."""
     if value is None or isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    if not math.isfinite(value) or value <= 0:
+    if not math.isfinite(value) or value / 100 < MIN_STATED_FEE:
         return None
     return round(value / 100, 2)
 
@@ -148,7 +149,7 @@ def parse_search_page(html: str, site: Site) -> tuple[int | None, list[Listing],
 def _area(item: dict[str, Any]) -> float | None:
     # Private area first; the total area includes the building's common parts.
     for key in ("privateArea", "usefulArea"):
-        value = number(mapping(item.get(key)).get("value"))
+        value = floor_area(mapping(item.get(key)).get("value"))
         if value:
             return value
     return None

@@ -35,10 +35,10 @@ from househunter.collectors import COLLECTORS
 from househunter.collectors.base import (
     coordinates,
     count,
+    floor_area,
     items,
     mapping,
     money,
-    number,
     property_type,
     text,
 )
@@ -434,12 +434,12 @@ def parse_saved_page(html: str, mode: str) -> tuple[Listing, str | None]:
 def _area(size: Any, extra: dict[str, Any]) -> float | None:
     """The floor area in m², when the page states it in square meters."""
     if not isinstance(size, dict):
-        return number(size)
+        return floor_area(size)
     unit = str(size.get("unitCode") or size.get("unitText") or "MTK").strip().upper()
     if unit not in _SQUARE_METERS:
         extra["area_unit"] = unit  # another unit: not converted, not guessed
         return None
-    return number(size.get("value"))
+    return floor_area(size.get("value"))
 
 
 def read_page(path: Path) -> str:

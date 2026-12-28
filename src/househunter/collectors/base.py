@@ -185,14 +185,27 @@ def count(value: Any) -> int | None:
     return int(amount) if amount is not None and amount.is_integer() else None
 
 
+# Sites that demand a value get 0,01 or 1,00 typed in when it is not known. No
+# price, fee or home is this small: such a value is not informed.
+MIN_STATED_FEE = 5.0  # R$
+_MIN_FLOOR_AREA = 5.0  # m²
+
+
 def stated_fee(value: Any, field: str, zeros: list[str]) -> float | None:
     """A price or fee. Zero is not trusted: sites print 0 both for "none" and
-    for "not filled in", so it is kept as not informed and noted in ``zeros``."""
+    for "not filled in", so it is kept as not informed and noted in ``zeros``. So
+    is a token amount (R$ 0,01, R$ 1,00)."""
     amount = money(value)
-    if amount == 0:
+    if amount is not None and amount < MIN_STATED_FEE:
         zeros.append(field)
         return None
     return amount
+
+
+def floor_area(value: Any) -> float | None:
+    """A home's area in m²; zero or a token value (0,01) is not informed."""
+    area = number(value)
+    return None if area is not None and area < _MIN_FLOOR_AREA else area
 
 
 def coordinates(lat: Any, lon: Any) -> tuple[float | None, float | None]:
