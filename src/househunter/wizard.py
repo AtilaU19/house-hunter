@@ -35,6 +35,10 @@ class WizardError(Exception):
     """The wizard stopped: the file exists, the answers were refused, or it was cancelled."""
 
 
+# A ceiling below these is a slip ("1.5" for 1.500), not a budget.
+MIN_RENT = 100.0
+MIN_PRICE = 1000.0
+
 # Marks a question that has no default: an empty answer is refused.
 _REQUIRED = object()
 
@@ -55,6 +59,7 @@ _PT: dict[str, str] = {
     "invalid": "Resposta inválida: {reason}. Tente de novo.",
     "err_required": "a resposta é obrigatória",
     "err_number": "escreva um número, como 1.500 ou 1.500,50",
+    "err_comma": "use ponto para milhar e vírgula para centavos, como 1.500 ou 1.500,50",
     "err_int": "escreva um número inteiro",
     "err_min": "deve ser pelo menos {value}",
     "err_gte": "não pode ser menor que {value}",
@@ -99,7 +104,10 @@ _PT: dict[str, str] = {
         "Vale só quando o anúncio informa vaga. Não pode ser menor que o preço máximo."
     ),
     "q_max_condo": "Condomínio máximo em R$ (vazio = sem limite)",
-    "h_max_condo": "Condomínio acima deste valor falha, salvo pela exceção abaixo.",
+    "h_max_condo": (
+        "Condomínio acima deste valor falha, salvo pela exceção abaixo. 0 aceita só imóvel "
+        "sem condomínio."
+    ),
     "q_condo_exc": "Teto de exceção do condomínio (vazio = nenhum)",
     "h_condo_exc": (
         "Acima do condomínio máximo e até este valor, passa com vaga ou com o desconto abaixo."
@@ -124,7 +132,7 @@ _PT: dict[str, str] = {
     "types_list": "1 = apartamento, 2 = casa, 3 = studio (kitnet), 4 = cobertura, 5 = outro",
     "h_types": "Escolha um ou mais. Ex.: 1 ou apartamento, casa.",
     "q_parking": "Exigir vaga de garagem? (s/n)",
-    "h_parking": "Sim: anúncios que não informam vaga falham.",
+    "h_parking": "Sim: anúncios sem vaga falham; os que não informam ficam a confirmar.",
     "q_place_add": "Adicionar um lugar que importa, como trabalho, escola ou hospital? (s/n)",
     "h_place_add": "Os lugares medem a distância ou o acesso de transporte até você.",
     "q_place_name": "Nome do lugar",
@@ -178,7 +186,10 @@ _PT: dict[str, str] = {
     "q_sites": "Sites, números ou nomes, separados por vírgula (vazio ou todos = todos)",
     "sites_intro": "Sites desta região:",
     "sites_left_out": "Ainda não coletados neste tipo de busca: {names}",
-    "no_site": "Nenhum site de {region} é coletado neste tipo de busca ainda.",
+    "no_site": (
+        "Nenhum site de {region} é coletado neste tipo de busca ainda. Acrescente um em "
+        "'sources' no arquivo da região."
+    ),
     "all_word": "todos",
     "h_sites": "Só os sites listados para esta região. Escolha um ou mais.",
     "q_sheet": "Planilha Google: link ou id (vazio = nenhuma)",
@@ -190,7 +201,22 @@ _PT: dict[str, str] = {
     "lab_region": "Região",
     "lab_name": "Nome",
     "lab_budget": "Teto",
+    "lab_filters": "Filtros",
+    "lab_flood": "Enchente",
     "lab_places": "Lugares",
+    "f_types": "tipos {value}",
+    "f_min_bedrooms": "{value}+ dormitórios",
+    "f_min_bathrooms": "{value}+ banheiros",
+    "f_min_area_m2": "{value}+ m²",
+    "f_require_parking": "vaga obrigatória",
+    "f_max_price_with_parking": "até R$ {value} com vaga",
+    "f_max_condo_fee": "condomínio até R$ {value}",
+    "f_max_condo_fee_exception": "condomínio de exceção até R$ {value}",
+    "f_condo_fee_exception_discount_pct": "exceção com {value}% de desconto",
+    "f_min_discount_pct": "desconto de {value}% ou mais",
+    "f_min_discount_pct_with_parking": "desconto de {value}% ou mais com vaga",
+    "flood_from": "{value} m de {layer}",
+    "flood_off": "sem critério de enchente",
     "lab_tiers": "Bairros",
     "lab_weights": "Pesos",
     "lab_sites": "Sites",
@@ -227,6 +253,7 @@ _EN: dict[str, str] = {
     "invalid": "Invalid answer: {reason}. Try again.",
     "err_required": "an answer is required",
     "err_number": "write a number, such as 1500 or 1500.5",
+    "err_comma": "write it without a thousands comma, such as 1500 or 1500.5",
     "err_int": "write a whole number",
     "err_min": "must be at least {value}",
     "err_gte": "must not be lower than {value}",
@@ -272,7 +299,10 @@ _EN: dict[str, str] = {
         "maximum price."
     ),
     "q_max_condo": "Maximum condo fee in R$ (empty = no limit)",
-    "h_max_condo": "A condo fee above this value fails, unless the exception below applies.",
+    "h_max_condo": (
+        "A condo fee above this value fails, unless the exception below applies. 0 accepts "
+        "only homes without one."
+    ),
     "q_condo_exc": "Condo fee exception ceiling (empty = none)",
     "h_condo_exc": (
         "Above the maximum condo fee and up to this value, it passes with a parking space or "
@@ -296,7 +326,7 @@ _EN: dict[str, str] = {
     "types_list": "1 = apartment, 2 = house, 3 = studio, 4 = penthouse, 5 = other",
     "h_types": "Pick one or more. Example: 1 or apartment, house.",
     "q_parking": "Require a parking space? (y/n)",
-    "h_parking": "Yes: listings that do not state a parking space fail.",
+    "h_parking": "Yes: listings without one fail; those that do not say stay to confirm.",
     "q_place_add": "Add a place that matters, such as work, school or a hospital? (y/n)",
     "h_place_add": "Places measure the distance or the transit access from your home.",
     "q_place_name": "Place name",
@@ -352,7 +382,10 @@ _EN: dict[str, str] = {
     "q_sites": "Sites, numbers or names, separated by commas (empty or all = all)",
     "sites_intro": "Sites of this region:",
     "sites_left_out": "Not collected in this type of search yet: {names}",
-    "no_site": "No site of {region} is collected in this type of search yet.",
+    "no_site": (
+        "No site of {region} is collected in this type of search yet. Add one to 'sources' in "
+        "the region file."
+    ),
     "all_word": "all",
     "h_sites": "Only the sites listed for this region. Pick one or more.",
     "q_sheet": "Google Sheet: link or id (empty = none)",
@@ -364,7 +397,22 @@ _EN: dict[str, str] = {
     "lab_region": "Region",
     "lab_name": "Name",
     "lab_budget": "Ceiling",
+    "lab_filters": "Filters",
+    "lab_flood": "Flood",
     "lab_places": "Places",
+    "f_types": "types {value}",
+    "f_min_bedrooms": "{value}+ bedrooms",
+    "f_min_bathrooms": "{value}+ bathrooms",
+    "f_min_area_m2": "{value}+ m²",
+    "f_require_parking": "parking required",
+    "f_max_price_with_parking": "up to R$ {value} with parking",
+    "f_max_condo_fee": "condo fee up to R$ {value}",
+    "f_max_condo_fee_exception": "condo fee exception up to R$ {value}",
+    "f_condo_fee_exception_discount_pct": "exception with a {value}% discount",
+    "f_min_discount_pct": "discount of {value}% or more",
+    "f_min_discount_pct_with_parking": "discount of {value}% or more with parking",
+    "flood_from": "{value} m from {layer}",
+    "flood_off": "no flood criterion",
     "lab_tiers": "Neighborhoods",
     "lab_weights": "Weights",
     "lab_sites": "Sites",
@@ -429,6 +477,8 @@ def _parse_number(raw: str) -> float:
     text = re.sub(r"R\$", "", raw, flags=re.IGNORECASE).replace(" ", "").replace("\u00a0", "")
     if re.fullmatch(r"[+-]?\d{1,3}(\.\d{3})+(,\d+)?", text):
         text = text.replace(".", "")
+    if re.fullmatch(r"[+-]?\d+,\d{3}", text):
+        raise _Invalid("err_comma")  # "310,000": thousands or decimals? not guessed
     if re.fullmatch(r"[+-]?\d+,\d+", text):
         text = text.replace(",", ".")
     if not re.fullmatch(r"[+-]?\d+(\.\d+)?", text):
@@ -755,11 +805,11 @@ def _ask_budget(
     """Returns the budget keys of ``filters`` and the price_reference section (buy only)."""
     t = r.t
     if mode == "rent":
-        value = r.answer(t["q_budget_rent"], _positive, help_key="h_budget_rent")
+        value = r.answer(t["q_budget_rent"], _at_least(MIN_RENT), help_key="h_budget_rent")
         return {"max_monthly_total": value}, None
 
     filters: dict[str, Any] = {}
-    max_price = r.answer(t["q_max_price"], _positive, help_key="h_max_price")
+    max_price = r.answer(t["q_max_price"], _at_least(MIN_PRICE), help_key="h_max_price")
     filters["max_price"] = max_price
     with_parking = r.answer(
         t["q_max_price_parking"], _at_least(max_price), help_key="h_max_price_parking", default=None
@@ -974,6 +1024,24 @@ def _ask_sheet(r: _Reader) -> str | None:
     return r.answer(r.t["q_sheet"], _parse_sheet, help_key="h_sheet", default=None)
 
 
+def _filters_text(filters: dict[str, Any], t: dict[str, str]) -> str:
+    """Every filter of the file besides the ceiling: nothing is filtered unseen."""
+    parts = [t["f_types"].format(value=_show(filters["property_types"]))]
+    for key, value in filters.items():
+        if value is not False and "f_" + key in t:
+            parts.append(t["f_" + key].format(value=_show(value)))
+    return "; ".join(parts)
+
+
+def _flood_text(flood: dict[str, Any], region: Region, t: dict[str, str]) -> str:
+    if not flood["enabled"]:
+        return t["flood_off"]
+    return "; ".join(
+        t["flood_from"].format(value=_show(meters), layer=region.flood_layers[layer].name)
+        for layer, meters in flood["min_distance_m"].items()
+    )
+
+
 def _show_summary(r: _Reader, doc: dict[str, Any], mode: str, region: Region, target: Path) -> None:
     """A short summary of what will be written, in the wizard's language."""
     t = r.t
@@ -997,6 +1065,8 @@ def _show_summary(r: _Reader, doc: dict[str, Any], mode: str, region: Region, ta
         (t["lab_region"], region.name),
         (t["lab_name"], doc["search"]["name"]),
         (t["lab_budget"], budget),
+        (t["lab_filters"], _filters_text(f, t)),
+        (t["lab_flood"], _flood_text(doc["flood"], region, t)),
         (t["lab_places"], ", ".join(p["name"] for p in doc["places"]) or t["none_word"]),
         (t["lab_tiers"], tiers),
         (t["lab_weights"], weights),
@@ -1016,7 +1086,7 @@ def _collect(r: _Reader, regions: list[Region], language: str, target: Path) -> 
     r.say(t["intro"])
     mode = _ask_mode(r)
     region = _ask_region(r, regions)
-    if region.sources and not _usable_sites(region, mode)[0]:
+    if not _usable_sites(region, mode)[0]:
         raise WizardError(t["no_site"].format(region=region.name))
     city = region.name.split(",")[0].strip()
     name = r.answer(

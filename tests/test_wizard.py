@@ -12,7 +12,7 @@ import pytest
 import yaml
 
 from househunter.cli import main
-from househunter.config import load_config
+from househunter.config import KEYS, ConfigError, load_config
 from househunter.wizard import (
     TEXTS,
     WizardError,
@@ -668,26 +668,23 @@ def test_unknown_language_is_refused(regions, work):
         Terminal([]).run(work / "search.yaml", regions, language="fr")
 
 
-def test_result_that_fails_the_loader_is_removed(tmp_path, work):
+def test_result_that_fails_the_loader_is_removed(regions, work, monkeypatch):
+    def refuse(path, regions_dir):
+        assert path.exists()
+        raise ConfigError(["invented problem"])
+
+    monkeypatch.setattr("househunter.wizard.load_config", refuse)
+    with pytest.raises(WizardError, match="invented problem"):
+        Terminal(MINIMAL_RENT).run(work / "search.yaml", regions)
+    assert list(work.iterdir()) == []
+
+
+def test_region_without_any_site_is_refused_before_the_questions(tmp_path, work):
     regions = tmp_path / "regions"
     write_region(regions, "nosites", name="Nosites, NS", sources=(), flood=False, sales=False)
-    target = work / "search.yaml"
-    answers = [
-        *RENT_HEAD,
-        *RENT_BASICS,
-        *NO_PLACE,
-        *NO_NAMES,
-        *NO_EXCLUDED,
-        *["", "", "", "", ""],  # importances at the default
-        "",  # sites: the default is the empty list
-        "",  # sheet
-        "",  # confirm
-    ]
-    term = Terminal(answers)
+    terminal = Terminal(["1"])
     with pytest.raises(WizardError, match="sources"):
-        term.run(target, regions)
-    term.assert_all_used()
-    assert not target.exists()
+        terminal.run(work / "search.yaml", regions)
     assert list(work.iterdir()) == []
 
 
@@ -746,3 +743,30 @@ def test_init_command_writes_the_file_and_never_overwrites(tmp_path, monkeypatch
     assert main(["-c", str(target), "init"]) == 1
     assert "já existe" in capsys.readouterr().err
     assert target.read_bytes() == before
+
+
+@pytest.mark.parametrize("raw", ["1,500", "310,000", "0,250"])
+def test_a_comma_before_three_digits_is_not_guessed(raw):
+    with pytest.raises(_Invalid) as caught:
+        _parse_number(raw)
+    assert caught.value.key == "err_comma"
+
+
+def test_a_ceiling_too_low_to_be_one_is_asked_again(regions, work):
+    answers = ["1", "", "1.5", "1,500", *MINIMAL_RENT[2:]]
+    terminal = Terminal(answers)
+    path = terminal.run(work / "search.yaml", regions)
+    terminal.assert_all_used()
+    assert read_yaml(path)["filters"]["max_monthly_total"] == 1500
+
+
+@pytest.mark.parametrize("language", ["pt-BR", "en"])
+def test_the_summary_shows_every_filter_that_can_drop_a_listing(regions, work, language):
+    terminal = Terminal(MINIMAL_RENT)
+    terminal.run(work / "search.yaml", regions, language=language)
+    said = "\n".join(terminal.said)
+    assert "apartment" in said
+    assert "300 m" in said and "Invented flood layer B" in said
+    filters = [k for k in KEYS["filters"] if k not in ("min_area_m2_by_bedrooms", "property_types")]
+    for key in filters:  # the ceilings have a line of their own
+        assert key in ("max_monthly_total", "max_price") or "f_" + key in TEXTS[language], key
