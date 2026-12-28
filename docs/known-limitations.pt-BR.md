@@ -76,8 +76,8 @@ empatam.
 disponível o total do site é desconhecido, então essa rodada é sempre parcial.
 
 **L19. Os filtros dos sites são mais amplos.** Os sites filtram pelo aluguel,
-não pelo total mensal, e uma busca com vários tipos de imóvel pede todos os
-tipos. Os filtros da configuração são aplicados por uma etapa posterior, não
+não pelo total mensal. Um tipo de imóvel para o qual o site não tem palavra faz
+a busca pedir todos os tipos ali, inclusive lojas. Os filtros da configuração são aplicados por uma etapa posterior, não
 pelo coletor.
 
 **L20. Os layouts mudam sem aviso.** Os coletores foram conferidos nas páginas
@@ -87,6 +87,19 @@ rodadas parciais com o motivo em `house-hunter status`, não como dado errado.
 
 **L21. Uma taxa impressa como 0 fica "a confirmar".** Isso também esconde um
 zero verdadeiro (sem condomínio, por exemplo) até alguém confirmar.
+
+**L57. As "Taxas" são o que cada site informa.** As da Guarida são a taxa
+de serviço mais um doze avos do seguro incêndio anual, que o total do site deixa
+de fora; faltando um dos dois, ficam a confirmar. As da Auxiliadora são o que
+sobra do total do próprio site depois de aluguel, condomínio e IPTU: 0 quando
+sobra menos de R$ 1, e a confirmar quando um deles falta; um seguro cobrado à
+parte e fora desse total não é conhecido.
+
+**L58. Uma busca mais estreita marca anúncios como fora do ar.** Uma rodada
+completa marca como fora do ar todo anúncio do site que ela não viu. Depois de
+reduzir o orçamento ou os tipos de imóvel na configuração, anúncios que continuam
+no ar mas ficaram fora da nova busca também são marcados, e voltam quando a
+busca é ampliada.
 
 **L22. Toda rodada lê de novo as páginas de busca.** Elas nunca vão para o
 cache, então um segundo `collect` no mesmo dia repete as requisições. É de
@@ -106,8 +119,11 @@ informada.
 reversível, a contagem fica para uma pessoa confirmar (fotos, visita).
 
 **L25. A leitura se espalha por várias rodadas.** Cada rodada lê no máximo
-`http.max_requests_per_site` páginas por site, anúncios novos primeiro; o resto
-espera a próxima rodada. Um anúncio só é lido de novo depois de
+`read.max_pages_per_site` páginas por site, anúncios novos primeiro e as
+melhores notas na frente; o resto espera a próxima rodada.
+`http.max_requests_per_site` continua valendo: conta o menor dos dois. Um
+anúncio cujo resultado de busca já viola um filtro não é lido; um que só a
+página antiga reprovou é lido de novo, por último. Um anúncio só é lido de novo depois de
 `read.refresh_days`.
 
 **L26. Nos textos dos anúncios, só e-mails e telefones são mascarados.** O nome

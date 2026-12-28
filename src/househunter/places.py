@@ -136,24 +136,29 @@ def run_locate(
     store: StateStore | None = None,
     report: Callable[[str], None] = print,
 ) -> LocateOutcome:
-    if not cfg.region.neighborhoods:
-        raise ValueError(f"region {cfg.region.id} has no neighborhood layer")
-    client = client or client_from_config(cfg)
-    field = str(cfg.region.neighborhoods["name_field"])
-    path = ensure(
-        neighborhoods_file(cfg),
-        str(cfg.region.neighborhoods["url"]),
-        client,
-        report,
-        lambda p: read_shapefile_zip(p, name_field=field),
-    )
-    index, shown = load_neighborhoods(cfg, path)
-    if not shown:
-        raise LayerError(f"{path} has no named neighborhood polygons")
+    if cfg.region.neighborhoods:
+        client = client or client_from_config(cfg)
+        field = str(cfg.region.neighborhoods["name_field"])
+        path = ensure(
+            neighborhoods_file(cfg),
+            str(cfg.region.neighborhoods["url"]),
+            client,
+            report,
+            lambda p: read_shapefile_zip(p, name_field=field),
+        )
+        index, shown = load_neighborhoods(cfg, path)
+        if not shown:
+            raise LayerError(f"{path} has no named neighborhood polygons")
+    else:
+        # Not every city publishes its neighborhoods. The coordinates are still
+        # recorded: the flood distances count only next to them.
+        report(f"region {cfg.region.id} has no neighborhood layer: neighborhoods stay to confirm")
+        index, shown = LayerIndex([]), {}
     official = {name_key(name) for name in shown}
     configured = [n for tier in cfg.tiers for n in tier.neighborhoods]
     configured += list(cfg.excluded_neighborhoods)
-    unknown = tuple(sorted({n for n in configured if name_key(n) not in official}))
+    # Without a layer there is no official name to compare with.
+    unknown = tuple(sorted({n for n in configured if shown and name_key(n) not in official}))
     own_store = store is None
     store = store or StateStore(cfg.data_dir / "state.sqlite")
     located = without = outside = 0
@@ -201,8 +206,10 @@ def run_flood(
     report: Callable[[str], None] = print,
 ) -> FloodOutcome:
     dataset = cfg.region.flood_dataset
-    if not dataset or not dataset.get("layers"):
-        raise ValueError(f"region {cfg.region.id} has no flood dataset")
+    if not cfg.flood_enabled or not dataset or not dataset.get("layers"):
+        why = "flood.enabled is false" if dataset else f"region {cfg.region.id} has no flood layers"
+        report(f"{why}: flood distances not measured")
+        return FloodOutcome(0, 0, 0)
     client = client or client_from_config(cfg)
     tables = {layer: str(table) for layer, table in dict(dataset["layers"]).items()}
 

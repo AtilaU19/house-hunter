@@ -71,8 +71,8 @@ separated; the run then says how many were read and is partial.
 available the site's total is unknown, so such a run is always partial.
 
 **L19. Site filters are supersets.** Sites filter by rent, not by the monthly
-total, and a search with several property types asks for all types. The
-configuration's filters are applied by a later step, not by the collector.
+total. A property type a site has no word for makes the search ask for every
+type there, shops included. The configuration's filters are applied by a later step, not by the collector.
 
 **L20. Layouts change without notice.** The collectors were checked against the
 real pages on 2026-12-24 (saved locally, never committed); tests use invented
@@ -81,6 +81,18 @@ reason in `house-hunter status`, not as wrong data.
 
 **L21. A fee printed as 0 is "to confirm".** This also hides a true zero (no
 condominium, for example) until someone confirms it.
+
+**L57. "Other fees" are what each site states.** Guarida's are the
+service fee plus one twelfth of the yearly fire insurance, which its total
+leaves out; with either missing they stay to confirm. Auxiliadora's are what its
+own total leaves after rent, condominium fee and property tax, 0 when less than
+R$ 1 is left, and to confirm when one of those is; an insurance charged apart
+and not in that total is not known.
+
+**L58. A narrower search marks listings gone.** A complete run marks as gone
+every listing of the site it did not see. After the budget or the property types
+of the configuration are narrowed, listings still online but outside the new
+search are marked too, and come back when the search is widened.
 
 **L22. Every run reads the search pages again.** They are never cached, so a
 second `collect` on the same day repeats the requests. This is on purpose:
@@ -99,8 +111,11 @@ inside the listing text (amenities of the condominium) counts as stated.
 reversible room, the count stays to be confirmed by a person (photos, visit).
 
 **L25. Reading is spread over runs.** Each run reads at most
-`http.max_requests_per_site` pages per site, new listings first; the rest wait
-for the next run. A listing is read again only after `read.refresh_days`.
+`read.max_pages_per_site` pages per site, new listings first and the best scores
+ahead; the rest wait for the next run. `http.max_requests_per_site` still
+applies, so the lower of the two counts. A listing whose search results already
+break a filter is not read; one that only its old page ruled out is read again,
+last. A listing is read again only after `read.refresh_days`.
 
 **L26. Only e-mails and phone numbers are masked in listing texts.** An agent's
 name written in the description stays, since names cannot be told apart from

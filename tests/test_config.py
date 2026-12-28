@@ -379,3 +379,20 @@ def test_access_weight_needs_a_measurable_place(tmp_path):
     for p in d["places"]:
         p.pop("max_straight_km", None)
     assert "at least one place needs max_straight_km" in problems(d, tmp_path)
+
+
+def test_read_max_pages_per_site_defaults_to_100_and_is_loaded(tmp_path):
+    assert load_config(EXAMPLE).read_max_pages_per_site == 100
+    d = example()
+    d["read"]["max_pages_per_site"] = 25
+    assert load(d, tmp_path).read_max_pages_per_site == 25
+    d["read"].pop("max_pages_per_site")
+    assert load(d, tmp_path).read_max_pages_per_site == 100
+
+
+@pytest.mark.parametrize("value", [0, -3, 2.5, "many", True])
+def test_read_max_pages_per_site_must_be_a_whole_number_of_at_least_one(value, tmp_path):
+    d = example()
+    d["read"]["max_pages_per_site"] = value
+    text = problems(d, tmp_path)
+    assert "read.max_pages_per_site" in text

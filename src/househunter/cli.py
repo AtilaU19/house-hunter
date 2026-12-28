@@ -95,7 +95,13 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("score", help="apply the filters, score and rank each property")
     sub.add_parser("sheet", help="write the ranking to the .xlsx file and the Google Sheet")
     sub.add_parser("map", help="write the Apps Script code of the map inside the spreadsheet")
-    sub.add_parser("all", help="run every step in order: collect, read, dedup, locate, ...")
+    sub.add_parser(
+        "all",
+        help="run every step in order: collect, locate, flood, read, locate, flood, dedup, "
+        "score, sheet (the first locate and flood let read skip listings that cannot pass "
+        "and spend its requests on the best ones; the second place the listings whose "
+        "coordinates came from their page)",
+    )
     sub.add_parser("flood", help="measure each listing's distance to the flood layers")
     collect = sub.add_parser("collect", help="collect listings from each configured site")
     collect.add_argument(
@@ -162,10 +168,25 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         return 0
     if args.command in ("sheet", "all"):
+        # The first locate and flood come before read so that read can skip the
+        # listings a filter rules out (flooded, outside the neighborhoods) and
+        # spend its requests on the best ones. The second pair places the
+        # listings whose coordinates came from their page. Dedup needs no
+        # earlier run: score handles listings that are not grouped yet.
         steps = (
             [run_sheet]
             if args.command == "sheet"
-            else [run_collection, run_read, run_dedup, run_locate, run_flood, run_score, run_sheet]
+            else [
+                run_collection,
+                run_locate,
+                run_flood,
+                run_read,
+                run_locate,
+                run_flood,
+                run_dedup,
+                run_score,
+                run_sheet,
+            ]
         )
         try:
             for step in steps:

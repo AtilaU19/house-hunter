@@ -106,8 +106,19 @@ def _order(item: tuple[str, ScoreResult]) -> tuple:
     return (not result.passes, -result.score, total, key)
 
 
-def rank(cfg: Config, store: StateStore) -> tuple[list[Ranked], int]:
-    """Every property ranked, and how many active listings had no group yet."""
+@dataclass(frozen=True)
+class Known:
+    """What the store says about every active listing, as the score sees it."""
+
+    listings: dict[str, Listing]  # the search results, filled in from the stored page
+    details: dict[str, Any]  # the stored page (None when never read)
+    locations: dict[str, Any]  # only those measured for the current coordinates
+    groups: list[dict[str, Any]]  # stored groups plus one group per ungrouped listing
+    references: dict[str, float]  # R$/m² per neighborhood, one sample per property
+    ungrouped: int  # listings collected after the last dedup
+
+
+def known(cfg: Config, store: StateStore) -> Known:
     listings = {x.key: x for x in store.active()}
     merged: dict[str, Listing] = {}
     details: dict[str, Any] = {}
@@ -131,24 +142,36 @@ def rank(cfg: Config, store: StateStore) -> tuple[list[Ranked], int]:
         ],
         cfg.mode,
     )
+    return Known(
+        listings=merged,
+        details=details,
+        locations=locations,
+        groups=groups,
+        references=references,
+        ungrouped=len(set(listings) - grouped),
+    )
+
+
+def evaluation(cfg: Config, store: StateStore, data: Known, key: str) -> ScoreResult:
+    """One active listing evaluated with what is known about it."""
+    merged, location = data.listings[key], data.locations[key]
+    flood = store.flood(key) if measured(merged, location) else {}
+    return evaluate(
+        candidate(merged, data.details[key], location, flood, data.references, cfg.mode),
+        cfg,
+    )
+
+
+def rank(cfg: Config, store: StateStore) -> tuple[list[Ranked], int]:
+    """Every property ranked, and how many active listings had no group yet."""
+    data = known(cfg, store)
     ranked: list[Ranked] = []
-    for group in groups:
+    for group in data.groups:
         evaluated = []
         for key in group["keys"]:
-            if key not in merged:
+            if key not in data.listings:
                 continue
-            result = evaluate(
-                candidate(
-                    merged[key],
-                    details[key],
-                    locations[key],
-                    store.flood(key) if measured(merged[key], locations[key]) else {},
-                    references,
-                    cfg.mode,
-                ),
-                cfg,
-            )
-            evaluated.append((key, result))
+            evaluated.append((key, evaluation(cfg, store, data, key)))
         if not evaluated:
             continue
         best_key, best = min(evaluated, key=_order)
@@ -174,7 +197,7 @@ def rank(cfg: Config, store: StateStore) -> tuple[list[Ranked], int]:
         final.append(
             Ranked(item.group_id, item.key, item.members, item.building, item.result, capped)
         )
-    return final, len(set(listings) - grouped)
+    return final, data.ungrouped
 
 
 @dataclass(frozen=True)

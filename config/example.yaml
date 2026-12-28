@@ -80,6 +80,7 @@ data_dir: data
 
 read:
   refresh_days: 30            # read a listing page again after this many days
+  max_pages_per_site: 100     # page requests per site and run; the rest waits for the next run
 
 # Used from stage 7 (sheet output) on.
 output:

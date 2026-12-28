@@ -61,7 +61,8 @@ camada de enchente (os dois baixam uma vez as camadas públicas para
 `data_dir/layers`). `house-hunter score` aplica os filtros, dá a nota de cada
 imóvel e monta o ranking. `house-hunter sheet` grava o ranking no arquivo `.xlsx`
 e, se configurado, numa planilha do Google; `house-hunter all` roda todas as
-etapas em ordem. `house-hunter status` mostra quantos imóveis
+etapas em ordem (localiza os anúncios antes de lê-los, para que as páginas
+lidas sejam as dos mais promissores). `house-hunter status` mostra quantos imóveis
 estão ativos ou saíram do ar e as últimas rodadas de coleta.
 
 ## Coletores
@@ -69,8 +70,8 @@ estão ativos ou saíram do ar e as últimas rodadas de coleta.
 | Site | Como é lido | Observações |
 |---|---|---|
 | Guarida | dados JSON da página de busca | 15 resultados por página e sem parâmetro de página: a faixa de preço é dividida até cada parte caber numa página |
-| Auxiliadora Predial | dados da página, com o JSON-LD do schema.org como alternativa | 22 resultados por página; os contatos de agência e corretor da página nunca são lidos |
-| Leindecker | os cartões de anúncio das páginas de busca (elementos renderizados da página); o JSON-LD da página do anúncio | sem coordenadas: bairro e enchente ficam a confirmar |
+| Auxiliadora Predial | dados da página, com o JSON-LD do schema.org como alternativa | 22 resultados por página; todo tipo de moradia é lido e os tipos são filtrados depois; os contatos de agência e corretor da página nunca são lidos |
+| Leindecker | os cartões de anúncio das páginas de busca (elementos renderizados da página); o JSON-LD da página do anúncio | uma busca por tipo de imóvel; sem coordenadas: bairro e enchente ficam a confirmar |
 | Máffer Imóveis (plataforma Jetimob) | dados das páginas de busca e de anúncio; o sitemap | uma busca mostra no máximo 64 resultados, então os demais aluguéis vêm do sitemap e são completados pela etapa de leitura; outro site Jetimob é questão de poucas linhas no arquivo da região |
 
 Quais outros sites foram conferidos, e por que cada um é coletado ou não, está
@@ -163,7 +164,9 @@ A seção `http` define a pausa entre requisições ao mesmo site
 (`delay_seconds`, no mínimo 2; um `Crawl-delay` maior no `robots.txt`
 prevalece, e um site que pede mais de 60 segundos é pulado), o máximo de requisições por site numa rodada, um contato opcional
 incluído na identificação (User-Agent) e por quanto tempo as páginas baixadas
-são reaproveitadas (`cache_hours`; `0` desliga o cache). Um site cujo
+são reaproveitadas (`cache_hours`; `0` desliga o cache). `read.max_pages_per_site` limita
+as páginas de anúncio lidas por site numa rodada (`max_requests_per_site` continua valendo): os melhores anúncios vêm
+primeiro e os outros esperam a próxima. Um site cujo
 `robots.txt` não pode ser lido é pulado; um que responde a ele com 403 ou 429
 conta como bloqueio.
 

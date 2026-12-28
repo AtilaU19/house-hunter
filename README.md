@@ -58,7 +58,9 @@ coordinates, and `house-hunter flood` measures its distance to each flood layer
 (both download their public layers once into `data_dir/layers`).
 `house-hunter score` applies the filters, scores each property and ranks them.
 `house-hunter sheet` writes the ranking to the `.xlsx` file and, when configured,
-to a Google Sheet; `house-hunter all` runs every step in order.
+to a Google Sheet; `house-hunter all` runs every step in
+order (it locates the listings before reading them, so that the pages read are
+those of the most promising ones).
 `house-hunter status` shows how many listings are
 active or gone and the latest collection runs.
 
@@ -67,8 +69,8 @@ active or gone and the latest collection runs.
 | Site | How it is read | Notes |
 |---|---|---|
 | Guarida | JSON data of the search page | 15 results per page and no page parameter: the price range is split until each part fits in one page |
-| Auxiliadora Predial | page data, with the schema.org JSON-LD as fallback | 22 results per page; agency and agent contacts on the page are never read |
-| Leindecker | the listing cards of the search pages (rendered page elements); the listing page's JSON-LD | no coordinates: neighborhood and flood stay to confirm |
+| Auxiliadora Predial | page data, with the schema.org JSON-LD as fallback | 22 results per page; every kind of home is read and the types are filtered later; agency and agent contacts on the page are never read |
+| Leindecker | the listing cards of the search pages (rendered page elements); the listing page's JSON-LD | one search per property type; no coordinates: neighborhood and flood stay to confirm |
 | Máffer Imóveis (Jetimob platform) | page data of the search and listing pages; the sitemap | a search shows at most 64 results, so the other rentals come from the sitemap and are filled in by the read step; any other Jetimob site is a few lines in the region file |
 
 Which other sites were checked, and why each one is collected or not, is in
@@ -159,7 +161,9 @@ The `http` section sets the pause between requests to the same site
 site asking for more than 60 seconds is skipped), the
 maximum number of requests per site in one run, an optional contact added to
 the User-Agent, and how long downloaded pages are reused (`cache_hours`; `0`
-turns the cache off). A site whose `robots.txt` cannot be read is skipped; one
+turns the cache off). `read.max_pages_per_site` limits the listing pages read
+per site in one run (`max_requests_per_site` still applies): the best listings go first and the others wait for the next
+run. A site whose `robots.txt` cannot be read is skipped; one
 that answers it with 403 or 429 counts as a block.
 
 ### The spreadsheet

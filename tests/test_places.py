@@ -240,3 +240,33 @@ def test_a_default_point_outside_the_region_is_unknown_not_far(tmp_path):
         assert located.without_coordinates == 1 and located.outside == 0
         assert store.location("guarida:1")["lat"] is None
         assert flooded.without_coordinates == 1 and store.flood("guarida:1") == {}
+
+
+def test_a_region_without_layers_still_records_the_coordinates(tmp_path):
+    # Many cities publish neither layer: both steps say so and go on.
+    cfg = config(tmp_path)
+    region = replace(cfg.region, neighborhoods={}, flood_layers={}, flood_dataset={})
+    cfg = replace(cfg, region=region, flood_enabled=False)
+    said = []
+    with StateStore(tmp_path / "s.sqlite") as store:
+        seed(store, listing("1", -30.03, -51.22), listing("2"))
+        outcome = run_locate(cfg, client=no_network(), store=store, report=said.append)
+        flood = run_flood(cfg, client=no_network(), store=store, report=said.append)
+        assert store.location("guarida:1")["neighborhood"] is None
+        assert store.location("guarida:1")["lat"] == -30.03
+        assert store.flood("guarida:1") == {}
+    assert (outcome.located, outcome.without_coordinates, outcome.unknown_config_names) == (
+        0,
+        1,
+        (),
+    )
+    assert flood.measured == 0
+    assert "no neighborhood layer" in said[0] and "no flood layers" in said[-1]
+
+
+def test_flood_disabled_measures_nothing(tmp_path):
+    cfg = replace(config(tmp_path), flood_enabled=False)
+    said = []
+    with StateStore(tmp_path / "s.sqlite") as store:
+        run_flood(cfg, client=no_network(), store=store, report=said.append)
+    assert said == ["flood.enabled is false: flood distances not measured"]

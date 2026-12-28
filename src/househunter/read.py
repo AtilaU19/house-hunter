@@ -1,11 +1,12 @@
 """The reading step (stage 3): read the page of each listing worth reading.
 
 Only active listings are read, and only those that still pass the search's
-filters with what the search results said (a listing with too few bedrooms or
-over the budget is not worth a request). A listing is read once, and again
-after ``read.refresh_days``. Each site stops at its first block or at the
-request cap; what was not read waits for the next run. Listing pages are never
-cached: they can carry the agent's contacts.
+filters with what is already known (a listing with too few bedrooms or over the
+budget is not worth a request). The most promising come first (see
+``priority.reading_order``). A listing is read once, and again after
+``read.refresh_days``. Each site stops at its first block, at the request cap or
+after ``read.max_pages_per_site`` page requests; what was not read waits for the
+next run. Listing pages are never cached: they can carry the agent's contacts.
 """
 
 from __future__ import annotations
@@ -198,6 +199,11 @@ def run_read(
                 outcomes.append(outcome)
                 continue
             keys = store.keys_to_read(source, cutoff.isoformat(timespec="seconds"))
+            # Imported here: priority uses rank, and rank imports this module.
+            from househunter.priority import reading_order
+
+            worth, excluded = reading_order(cfg, store, keys)
+            outcome.filtered += len(excluded)
             in_a_row = 0
 
             def still_to_read(rest: list[str]) -> int:
@@ -208,13 +214,21 @@ def run_read(
                     if (other := store.get(k)) is not None and not outside_filters(other, cfg)
                 )
 
-            for position, key in enumerate(keys):
+            for position, key in enumerate(worth):
                 listing = store.get(key)
                 if listing is None:
                     continue
                 if outside_filters(listing, cfg):
                     outcome.filtered += 1
                     continue
+                attempted = outcome.read + outcome.removed + outcome.errors
+                if attempted >= cfg.read_max_pages_per_site:
+                    outcome.stopped = (
+                        f"page limit of {cfg.read_max_pages_per_site} reached "
+                        "(read.max_pages_per_site)"
+                    )
+                    outcome.left = still_to_read(worth[position:])
+                    break
                 try:
                     page = collector.read(client, listing)
                     if not page.removed and page.page_code != listing.source_id:
@@ -224,13 +238,13 @@ def run_read(
                 except Disallowed as exc:
                     if exc.site_wide:
                         outcome.stopped = str(exc)
-                        outcome.left = still_to_read(keys[position:])
+                        outcome.left = still_to_read(worth[position:])
                         break
                     outcome.errors += 1  # only this URL is disallowed: skip it
                     continue
                 except (Blocked, BudgetExhausted) as exc:
                     outcome.stopped = str(exc)
-                    outcome.left = still_to_read(keys[position:])
+                    outcome.left = still_to_read(worth[position:])
                     break
                 except Exception as exc:  # noqa: BLE001 - one bad page must not stop the run
                     outcome.errors += 1
@@ -239,7 +253,7 @@ def run_read(
                         outcome.stopped = (
                             f"{in_a_row} errors in a row, last: {type(exc).__name__}: {exc}"
                         )
-                        outcome.left = still_to_read(keys[position + 1 :])
+                        outcome.left = still_to_read(worth[position + 1 :])
                         break
                     continue
                 in_a_row = 0
