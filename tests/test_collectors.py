@@ -1250,6 +1250,50 @@ def test_auxiliadora_read_of_a_sale_listing_keeps_the_price_as_sale():
     assert page.listing.sale_price == 300000 and page.listing.rent is None
 
 
+def split_page(*text_parts, code="5001"):
+    """The site's second page layout: the listing's object in separate parts."""
+    parts = {
+        "a": {
+            "codigoImovel": code,
+            "caracteristicasImovel": [
+                {"slug": "areaPrivativa", "texto": "60 m²"},
+                {"slug": "area-de-servico", "texto": "Área de serviço"},
+            ],
+        },
+        "b": list(text_parts),
+        "similar": {"codigo": "9", "link": "x", "caracteristicaImovel": [], "descricao": "Outro."},
+    }
+    stream = "0:" + json.dumps(parts) + "\n"
+    script = f"self.__next_f.push([1,{json.dumps(stream)}])"
+    return f"<html><body><script>{script}</script></body></html>"
+
+
+TEXT_PART = {
+    "categoriaSlug": "apartamento",
+    "descricao": "Texto do anúncio.",
+    "caracteristicasCondominio": [{"nome": "Playground", "slug": "playground"}],
+    "empreendimento": {"descricao": "Texto do prédio.", "caracteristicas": []},
+}
+
+
+def test_auxiliadora_second_page_layout_is_read():
+    page = aux.parse_listing_page(split_page(TEXT_PART), "5001")
+    assert page.description == "Texto do anúncio."
+    assert page.site_features == ("area-de-servico", "playground")
+    assert page.page_code == "5001"
+    assert page.listing is None  # the prices of the search result stay
+
+
+def test_auxiliadora_second_layout_of_another_listing_is_an_error():
+    with pytest.raises(base.CollectorError, match="not found"):
+        aux.parse_listing_page(split_page(TEXT_PART, code="7"), "5001")
+
+
+def test_auxiliadora_second_layout_never_picks_between_two_descriptions():
+    page = aux.parse_listing_page(split_page(TEXT_PART, TEXT_PART), "5001")
+    assert page.description is None and page.site_features == ("area-de-servico",)
+
+
 # -- neighborhood names and the search's configuration ------------------------------
 
 

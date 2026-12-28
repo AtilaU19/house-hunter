@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterator
 from typing import Any
 from urllib.parse import quote, urlencode, urljoin, urlsplit
 
@@ -329,12 +330,12 @@ def _text_rows(flight: str) -> dict[str, str]:
     return rows
 
 
-def _listing_object(flight: str, code: str | None) -> dict[str, Any] | None:
-    """The listing's own object: it has caracteristicaImovel, link and codigo
-    (the building's description and similar listings are other objects)."""
+def _objects_around(flight: str, key: str, wanted: set[str]) -> Iterator[dict[str, Any]]:
+    """For each place the key shows up, the smallest object around it that has
+    every wanted key."""
     decoder = json.JSONDecoder()
     total = 0
-    for marker in re.finditer(r'"caracteristicaImovel"\s*:', flight):
+    for marker in re.finditer(rf'"{key}"\s*:', flight):
         pos, tries = marker.start(), 0
         while tries < _MAX_TRIES and total < _MAX_TOTAL_TRIES:
             tries += 1
@@ -346,11 +347,48 @@ def _listing_object(flight: str, code: str | None) -> dict[str, Any] | None:
                 value, _ = decoder.raw_decode(flight, pos)
             except (ValueError, RecursionError):
                 continue
-            if isinstance(value, dict) and "caracteristicaImovel" in value and "link" in value:
-                if code is None or str(value.get("codigo")) == code:
-                    return value
-                break  # an object of another listing: try the next marker
+            if isinstance(value, dict) and wanted <= value.keys():
+                yield value
+                break
+
+
+def _listing_object(flight: str, code: str | None) -> dict[str, Any] | None:
+    """The listing's own object: it has caracteristicaImovel, link and codigo
+    (the building's description and similar listings are other objects)."""
+    for value in _objects_around(flight, "caracteristicaImovel", {"caracteristicaImovel", "link"}):
+        if code is None or str(value.get("codigo")) == code:
+            return value
     return None
+
+
+def _second_layout(flight: str, code: str | None) -> dict[str, Any] | None:
+    """Some listings come in a page that splits the listing's object: one part has
+    its code and features (caracteristicasImovel), another its description and the
+    building's features. Rewritten with the names of the single object. The prices
+    stay the ones of the search result."""
+    if code is None:
+        return None
+    parts = _objects_around(
+        flight, "caracteristicasImovel", {"caracteristicasImovel", "codigoImovel"}
+    )
+    own = next((p for p in parts if str(p["codigoImovel"]) == code), None)
+    if own is None:
+        return None
+    # The part with the description carries no code: used only when it is the only one.
+    texts = [
+        p
+        for p in _objects_around(
+            flight, "caracteristicasCondominio", {"caracteristicasCondominio", "descricao"}
+        )
+        if "categoriaSlug" in p
+    ]
+    text_part = texts[0] if len(texts) == 1 else {}
+    return {
+        "codigo": code,
+        "caracteristicaImovel": own["caracteristicasImovel"],
+        "caracteristicaCondominio": text_part.get("caracteristicasCondominio"),
+        "descricao": text_part.get("descricao"),
+    }
 
 
 def parse_listing_page(html: str, code: str | None = None) -> ListingPage:
@@ -360,6 +398,9 @@ def parse_listing_page(html: str, code: str | None = None) -> ListingPage:
     if not flight:
         raise CollectorError("no page data in the listing page")
     obj = _listing_object(flight, code)
+    whole = obj is not None
+    if obj is None:
+        obj = _second_layout(flight, code)
     if obj is None:
         raise CollectorError("the listing data was not found in the page")
     description = obj.get("descricao")
@@ -382,7 +423,7 @@ def parse_listing_page(html: str, code: str | None = None) -> ListingPage:
         if slug == "mobiliado":  # a campaign tag that states a feature
             features.append(slug)
     try:
-        listing = from_page_data({k: obj.get(k) for k in _KEEP})
+        listing = from_page_data({k: obj.get(k) for k in _KEEP}) if whole else None
     except RESULT_ERRORS:
         listing = None
     return ListingPage(
