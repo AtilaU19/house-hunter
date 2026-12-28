@@ -17,12 +17,14 @@ from test_shapefile import LAT0, LON0, _projected_neighborhoods, _zip
 
 from househunter.config import load_config
 from househunter.http import PoliteClient, RawResponse
+from househunter.layers import LayerError
 from househunter.models import Listing
 from househunter.places import (
     display_name,
     flood_file,
     name_key,
     neighborhoods_file,
+    read_neighborhoods,
     run_flood,
     run_locate,
 )
@@ -172,7 +174,6 @@ def test_flood_beyond_the_measured_range_is_none(tmp_path):
 
 
 def test_a_flood_layer_without_polygons_is_an_error_not_far(tmp_path):
-    from househunter.layers import LayerError
 
     cfg = config(tmp_path)
     target = flood_file(cfg)
@@ -193,7 +194,6 @@ def test_a_flood_layer_without_polygons_is_an_error_not_far(tmp_path):
 
 
 def test_a_bad_download_is_deleted_and_a_bad_file_says_how_to_refresh(tmp_path):
-    from househunter.layers import LayerError
 
     cfg = config(tmp_path)
 
@@ -279,3 +279,18 @@ def test_name_key_joins_spelling_variants_without_spaces():
     assert name_key("Mont'Serrat") == "montserrat"
     assert name_key("CEL. APARICIO BORGES") == "coronelaparicioborges"
     assert name_key("Vila Ipanema") != name_key("Vila Ipiranga")
+
+
+def test_a_file_of_a_whole_state_keeps_only_the_city_rows(tmp_path):
+    path = _zip(tmp_path, _projected_neighborhoods())
+    everything = read_neighborhoods(path, {"name_field": "NOME"})
+    assert len(everything) > 1
+    only = read_neighborhoods(path, {"name_field": "NOME", "where": {"NOME": "Centro Exemplo"}})
+    assert only and {str(f.attributes["NOME"]) for f in only} == {"Centro Exemplo"}
+    assert read_neighborhoods(path, {"name_field": "NOME", "where": {"NOME": "Other"}}) == []
+
+
+def test_a_filter_on_a_missing_column_is_an_error(tmp_path):
+    path = _zip(tmp_path, _projected_neighborhoods())
+    with pytest.raises(LayerError, match="CD_MUN"):
+        read_neighborhoods(path, {"name_field": "NOME", "where": {"CD_MUN": "1"}})

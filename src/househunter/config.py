@@ -422,6 +422,10 @@ def load_region(path: Path, problems: list[str]) -> Region | None:
             neighborhoods.get("name_field"), f"{where}: neighborhoods.name_field", problems
         ):
             problems.append(f"{where}: neighborhoods.name_field is required")
+        # A file that covers more than the city: only the rows with these values.
+        only = _mapping(neighborhoods.get("where"), f"{where}: neighborhoods.where", problems)
+        if not all(isinstance(v, str) and v.strip() for v in only.values()):
+            problems.append(f"{where}: neighborhoods.where values must be non-empty text (quoted)")
     dataset = _mapping(data.get("flood_dataset"), f"{where}: flood_dataset", problems)
     if dataset:
         if not str(dataset.get("download_url", "")).startswith("https://"):

@@ -184,6 +184,12 @@ the file is complete starts it again.
 **L35. No elevation.** The roadmap's elevation item was not done; the flood
 layers already encode the terrain for the two scenarios used.
 
+**L63. A generated region is a starting point.** Its neighborhoods are the ones
+IBGE recorded in the 2022 Census, which can differ from the city's current law.
+The sites are checked with one page of apartments for rent, on that day: a site
+that only sells there, or had nothing that day, is left out. A site on a shared
+platform is never found by itself.
+
 ## Score (`src/househunter/scoring.py`, `rank.py`)
 
 **L36. Transit is one vehicle, estimated.** The direct line comes from the

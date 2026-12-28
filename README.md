@@ -242,6 +242,31 @@ per site in one run (`max_requests_per_site` still applies): the best listings g
 run. A site whose `robots.txt` cannot be read is skipped; one
 that answers it with 403 or 429 counts as a block.
 
+### Another city
+
+`house-hunter region "Canoas, RS"` writes `config/regions/canoas_rs.yaml` for
+any Brazilian city, from public data of IBGE, the national statistics office:
+the city's bounding box and its official neighborhoods (Census 2022). It then
+asks each site that has its own collector for one page of rentals and keeps the
+sites that show listings in that city. Like `init`, it never overwrites a file,
+and `init` then offers the new city.
+
+What the public data does not give is reported and stays off until you add it
+to the region file by hand, copying the matching section of
+`config/regions/porto_alegre.yaml`:
+
+- **no flood layers**: no flood criterion;
+- **no real sales**: a purchase is compared with the other listings
+  (`price_reference.source: listings`);
+- **no transit schedule**: places count by straight-line distance only;
+- **no neighborhoods** (IBGE has none for the Federal District, Tocantins and
+  many small cities): the neighborhood stays to confirm, and so do the tiers
+  that name neighborhoods.
+
+A city that none of these sites serves needs a site of its own in `sources`,
+such as an agency on a [supported platform](docs/sources.md#platforms), or
+listings brought by the [assisted import](#assisted-import).
+
 ### The spreadsheet
 
 `house-hunter sheet` writes one row per property to the tab `output.tab`, with
@@ -309,6 +334,7 @@ from OpenStreetMap.
 | 10 | Purchase searches: collection, discount against real sales, condominium fee exception ✅ |
 | 11 | Direct transit line from each property to the places you choose ✅ |
 | 12 | `house-hunter init`: terminal questions that write the search file ✅ |
+| 13 | `house-hunter region`: the region file of any Brazilian city, from IBGE data ✅ |
 
 Known limitations, kept for later fixes, are listed in
 [docs/known-limitations.md](docs/known-limitations.md).
@@ -330,6 +356,9 @@ stored in this repository:
   per neighborhood.
 - Transit schedule (GTFS), used only by places with `max_walk_to_stop_m`:
   Prefeitura de Porto Alegre / EPTC, CC BY (<https://dadosabertos.poa.br>).
+- City limits and Census 2022 neighborhoods, used only by the regions
+  `house-hunter region` writes: IBGE (<https://www.ibge.gov.br>), files it
+  declares public.
 - Map data © OpenStreetMap contributors, ODbL (map tiles); map library
   Leaflet (BSD-2-Clause).
 

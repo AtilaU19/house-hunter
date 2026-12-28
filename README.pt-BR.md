@@ -245,6 +245,33 @@ primeiro e os outros esperam a próxima. Um site cujo
 `robots.txt` não pode ser lido é pulado; um que responde a ele com 403 ou 429
 conta como bloqueio.
 
+### Outra cidade
+
+`house-hunter region "Canoas, RS"` grava `config/regions/canoas_rs.yaml` para
+qualquer cidade do Brasil, com dados públicos do IBGE: o retângulo do município
+e os bairros oficiais (Censo 2022). Depois pede uma página de aluguéis a cada
+site que tem coletor próprio e fica com os que mostram anúncios nessa cidade.
+Como o `init`, nunca sobrescreve um arquivo, e o `init` passa a oferecer a nova
+cidade.
+
+O que os dados públicos não trazem é avisado e fica desligado até você
+acrescentar à mão no arquivo da região, copiando a seção correspondente de
+`config/regions/porto_alegre.yaml`:
+
+- **sem camadas de enchente**: não há critério de enchente;
+- **sem vendas reais**: uma compra é comparada com os outros anúncios
+  (`price_reference.source: listings`);
+- **sem horários de transporte**: os locais contam só pela distância em linha
+  reta;
+- **sem bairros** (o IBGE não tem os do Distrito Federal, do Tocantins e de
+  muitas cidades pequenas): o bairro fica a confirmar, e com ele as faixas que
+  citam bairros.
+
+Uma cidade que nenhum desses sites atende precisa de um site próprio em
+`sources`, como uma imobiliária de uma
+[plataforma suportada](docs/sources.pt-BR.md#plataformas), ou de anúncios
+trazidos pela [importação assistida](#importação-assistida).
+
 ### A planilha
 
 `house-hunter sheet` grava uma linha por imóvel na aba `output.tab`, com os
@@ -312,6 +339,7 @@ do unpkg (conferido pelo hash publicado) e o fundo do mapa do OpenStreetMap.
 | 10 | Buscas de compra: coleta, desconto sobre vendas reais, exceção de condomínio ✅ |
 | 11 | Linha direta de transporte de cada imóvel até os locais que você escolher ✅ |
 | 12 | `house-hunter init`: perguntas no terminal que gravam o arquivo da busca ✅ |
+| 13 | `house-hunter region`: o arquivo de região de qualquer cidade do Brasil, com dados do IBGE ✅ |
 
 As limitações conhecidas, guardadas para correção posterior, estão em
 [docs/known-limitations.pt-BR.md](docs/known-limitations.pt-BR.md).
@@ -333,6 +361,9 @@ guardados neste repositório:
   bairro.
 - Horários do transporte (GTFS), usados só pelos locais com `max_walk_to_stop_m`:
   Prefeitura de Porto Alegre / EPTC, CC BY (<https://dadosabertos.poa.br>).
+- Limites municipais e bairros do Censo 2022, usados só pelas regiões que o
+  `house-hunter region` grava: IBGE (<https://www.ibge.gov.br>), arquivos que o
+  próprio instituto declara públicos.
 - Dados de mapa © colaboradores do OpenStreetMap, ODbL (fundo do mapa);
   biblioteca de mapa Leaflet (BSD-2-Clause).
 

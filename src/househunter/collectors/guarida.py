@@ -179,6 +179,11 @@ class GuaridaCollector:
     modes = ("rent",)
     _queries = 0
 
+    @staticmethod
+    def city_location(city: str, uf: str) -> str:
+        """How the site writes a city (both given as lower-case URL words)."""
+        return f"{city}-{uf}"
+
     def collect(self, client: PoliteClient, search: Search) -> CollectResult:
         result = CollectResult()
         if search.mode not in self.modes:

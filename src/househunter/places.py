@@ -14,9 +14,10 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from househunter.config import Config
 from househunter.http import PoliteClient, client_from_config
@@ -66,8 +67,12 @@ def layers_dir(cfg: Config) -> Path:
     return cfg.layers_dir if cfg.layers_dir is not None else cfg.data_dir / "layers"
 
 
+def neighborhoods_name(region_id: str) -> str:
+    return f"{region_id}-neighborhoods.zip"
+
+
 def neighborhoods_file(cfg: Config) -> Path:
-    return layers_dir(cfg) / f"{cfg.region.id}-neighborhoods.zip"
+    return layers_dir(cfg) / neighborhoods_name(cfg.region.id)
 
 
 def flood_file(cfg: Config) -> Path:
@@ -100,10 +105,23 @@ def ensure(
     return path
 
 
+def read_neighborhoods(path: Path, layer: Mapping[str, Any]) -> list[Feature]:
+    """The polygons of a region's ``neighborhoods`` layer: every row of the file, or
+    those whose columns have the values of ``where`` (a file of a whole state)."""
+    field = str(layer["name_field"])
+    where = {str(k): str(v).strip() for k, v in dict(layer.get("where") or {}).items()}
+    features = read_shapefile_zip(path, name_field=field, attributes=tuple(where))
+    return [
+        f
+        for f in features
+        if all(str(f.attributes.get(k) or "").strip() == v for k, v in where.items())
+    ]
+
+
 def load_neighborhoods(cfg: Config, path: Path) -> tuple[LayerIndex, dict[str, str]]:
     """The neighborhood index and, for each official name, its display name."""
     field = str(cfg.region.neighborhoods["name_field"])
-    features = read_shapefile_zip(path, name_field=field)
+    features = read_neighborhoods(path, cfg.region.neighborhoods)
     joined = group_by_name(features, field)
     named = [
         Feature({"name": name}, feature.polygons, feature.box) for name, feature in joined.items()
@@ -141,13 +159,12 @@ def run_locate(
 ) -> LocateOutcome:
     if cfg.region.neighborhoods:
         client = client or client_from_config(cfg)
-        field = str(cfg.region.neighborhoods["name_field"])
         path = ensure(
             neighborhoods_file(cfg),
             str(cfg.region.neighborhoods["url"]),
             client,
             report,
-            lambda p: read_shapefile_zip(p, name_field=field),
+            lambda p: read_neighborhoods(p, cfg.region.neighborhoods),
         )
         index, shown = load_neighborhoods(cfg, path)
         if not shown:

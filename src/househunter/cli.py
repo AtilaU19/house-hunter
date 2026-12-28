@@ -12,10 +12,11 @@ import sys
 from pathlib import Path
 
 from househunter import __version__
+from househunter.cities import REQUESTS_PER_SITE, find_sources
 from househunter.collect import run_collection
 from househunter.config import Config, ConfigError, load_config
 from househunter.dedup_step import run_dedup
-from househunter.http import FetchError
+from househunter.http import FetchError, PoliteClient
 from househunter.importer import run_import
 from househunter.layers import LayerError
 from househunter.mapcode import run_map
@@ -23,6 +24,7 @@ from househunter.places import run_flood, run_locate
 from househunter.price_step import run_prices
 from househunter.rank import run_score
 from househunter.read import run_read
+from househunter.regions import RegionError, run_region
 from househunter.sheet import SheetError, run_sheet
 from househunter.state import StateError, StateStore
 from househunter.transit_step import run_transit
@@ -30,6 +32,7 @@ from househunter.wizard import TEXTS, WizardError, run_wizard
 from househunter.xlsx import XlsxError
 
 DEFAULT_CONFIG = Path("config/local.yaml")
+DEFAULT_LAYERS = Path("data/layers")
 
 # step name -> (help text, plan stage that implements it)
 PLANNED_STEPS = {}
@@ -91,6 +94,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="ask the search's questions and write the configuration file (never overwrites)",
     )
     init.add_argument("--language", choices=sorted(TEXTS), default="pt-BR", help="default: pt-BR")
+    region = sub.add_parser(
+        "region",
+        help="write the region file of a Brazilian city from public IBGE data (never overwrites)",
+    )
+    region.add_argument("place", metavar="'City, UF'", help="for example 'Canoas, RS'")
     sub.add_parser("check-config", help="validate the configuration and print a summary")
     status = sub.add_parser("status", help="show recent runs and what changed in each")
     status.add_argument("--runs", type=int, default=10, help="how many runs to show (default 10)")
@@ -154,6 +162,8 @@ def main(argv: list[str] | None = None) -> int:
             print(exc, file=sys.stderr)
             return 1
         return 0
+    if args.command == "region":
+        return _region(args.place, args.config.parent / "regions")
     if not args.config.exists() and args.config == DEFAULT_CONFIG:
         print(
             f"{DEFAULT_CONFIG} not found. Run house-hunter init to answer a few questions, or "
@@ -246,6 +256,24 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         return 0
     print(_summary(cfg))
+    return 0
+
+
+def _region(place: str, regions_dir: Path) -> int:
+    def site_client() -> PoliteClient:
+        return PoliteClient(delay_seconds=5, max_requests_per_host=REQUESTS_PER_SITE)
+
+    try:
+        run_region(
+            place,
+            regions_dir,
+            DEFAULT_LAYERS,
+            client=PoliteClient(delay_seconds=2, max_requests_per_host=50),
+            find_sources=lambda city, uf: find_sources(city, uf, new_client=site_client),
+        )
+    except (RegionError, FetchError, OSError) as exc:
+        print(exc, file=sys.stderr)
+        return 1
     return 0
 
 

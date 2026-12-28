@@ -198,6 +198,12 @@ execução que termina antes de o arquivo estar completo o recomeça.
 **L35. Sem altitude.** O item de altitude do roteiro não foi feito; as camadas
 de enchente já embutem o terreno nos dois cenários usados.
 
+**L63. Uma região gerada é um ponto de partida.** Os bairros são os que o IBGE
+registrou no Censo 2022, que podem diferir da lei atual da cidade. Os sites são
+conferidos com uma página de apartamentos para alugar, naquele dia: um site que
+ali só vende, ou que não tinha nada no dia, fica de fora. Um site de plataforma
+compartilhada nunca é encontrado sozinho.
+
 ## Nota (`src/househunter/scoring.py`, `rank.py`)
 
 **L36. O transporte é um veículo só, estimado.** A linha direta vem dos horários
