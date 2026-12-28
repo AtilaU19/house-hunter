@@ -22,6 +22,16 @@ SEARCH_BASE = (
     "https://www.leindecker.com.br/busca/finalidade/alugar/cidade/cidade-exemplo/categorias/"
 )
 LISTING_URL = "https://www.leindecker.com.br/imovel/locacao/apartamento-exemplo_{code}/"
+DUPLEX_URL = SEARCH_BASE + "duplex/"
+
+
+def category(url: str) -> str:
+    return url.split("/categorias/")[1].split("/")[0]
+
+
+def apartment_calls(site) -> list[str]:
+    """The page requests of the "apartamentos" category (not "duplex")."""
+    return [url for url in site.page_calls() if category(url) == "apartamentos"]
 
 
 # -- fake web -------------------------------------------------------------------
@@ -211,17 +221,32 @@ def listing_html(code="9001", *, with_other_blocks=True) -> str:
 # -- search_url -----------------------------------------------------------------
 
 
-def test_search_url_for_one_type_and_pages():
-    assert ld.search_url(rent_search(), 1) == SEARCH_BASE + "apartamentos/"
-    assert ld.search_url(rent_search(), 2) == SEARCH_BASE + "apartamentos/pagina/2/"
-    assert ld.search_url(rent_search(property_types=("house",)), 1) == SEARCH_BASE + "casas/"
+def test_search_url_for_a_category_word_and_pages():
+    assert ld.search_url(rent_search(), 1, "apartamentos") == SEARCH_BASE + "apartamentos/"
+    assert ld.search_url(rent_search(), 2, "duplex") == SEARCH_BASE + "duplex/pagina/2/"
+    assert ld.search_url(rent_search(), 1, "casas-em-condominio") == (
+        SEARCH_BASE + "casas-em-condominio/"
+    )
 
 
-def test_search_url_uses_imoveis_for_several_or_unknown_types():
-    several = rent_search(property_types=("apartment", "house"))
-    unknown = rent_search(property_types=("penthouse",))
-    assert ld.search_url(several, 1) == SEARCH_BASE + "imoveis/"
-    assert ld.search_url(unknown, 3) == SEARCH_BASE + "imoveis/pagina/3/"
+def test_category_words_one_search_per_word():
+    assert ld.category_words(rent_search()) == ("apartamentos", "duplex")
+    both = rent_search(property_types=("apartment", "house", "studio", "penthouse"))
+    assert ld.category_words(both) == (
+        "apartamentos",
+        "duplex",
+        "casas",
+        "casas-em-condominio",
+        "studios",
+        "coberturas",
+    )
+    assert ld.category_words(rent_search(property_types=("penthouse",))) == ("coberturas",)
+
+
+def test_a_type_without_a_word_uses_the_single_all_types_search():
+    mixed = rent_search(property_types=("apartment", "other"))
+    assert ld.category_words(mixed) == ("imoveis",)
+    assert ld.search_url(mixed, 3, "imoveis") == SEARCH_BASE + "imoveis/pagina/3/"
 
 
 # -- search page parsing --------------------------------------------------------
@@ -320,11 +345,14 @@ def test_last_page_is_the_largest_pagination_number():
 
 
 def paged_site(pages_by_number, *, last=None):
-    """A site whose search pages are given by number; a page not given is empty."""
+    """A site whose "apartamentos" pages are given by number (a page not given
+    is empty); the other categories hold no listing and a total of 0."""
 
     def pages(url):
         if url.endswith("/robots.txt"):
             return response(url, 404, "")
+        if category(url) != "apartamentos":
+            return response(url, 200, search_html([title_row(0)]))
         number = 1
         if "/pagina/" in url:
             number = int(url.split("/pagina/")[1].split("/")[0])
@@ -346,6 +374,7 @@ def test_collect_reads_every_page_up_to_the_last_link():
         SEARCH_BASE + "apartamentos/",
         SEARCH_BASE + "apartamentos/pagina/2/",
         SEARCH_BASE + "apartamentos/pagina/3/",
+        DUPLEX_URL,
     ]
 
 
@@ -353,7 +382,7 @@ def test_collect_stops_on_an_empty_page():
     site = paged_site({1: [row("9201")], 2: []}, last=5)
     result = ld.LeindeckerCollector().collect(site.client(), rent_search())
     assert [item.source_id for item in result.listings] == ["9201"]
-    assert len(site.page_calls()) == 2
+    assert len(apartment_calls(site)) == 2
 
 
 def test_collect_without_a_total_is_partial():
@@ -363,18 +392,20 @@ def test_collect_without_a_total_is_partial():
     assert "did not say how many" in result.note
 
 
-def test_collect_caps_the_pages_and_notes_it():
+def test_collect_caps_the_pages_of_each_category_and_notes_it():
     def pages(url):
         if url.endswith("/robots.txt"):
             return response(url, 404, "")
+        if category(url) != "apartamentos":
+            return response(url, 200, search_html([title_row(0)]))
         number = int(url.split("/pagina/")[1].split("/")[0]) if "/pagina/" in url else 1
         return response(url, 200, search_html([row(f"{9400 + number}")], pages=[ld.MAX_PAGES + 1]))
 
     site = FakeSite(pages)
     result = ld.LeindeckerCollector().collect(site.client(), rent_search())
-    assert len(site.page_calls()) == ld.MAX_PAGES
+    assert len(apartment_calls(site)) == ld.MAX_PAGES
     assert len(result.listings) == ld.MAX_PAGES
-    assert f"stopped at the limit of {ld.MAX_PAGES} pages" in result.note
+    assert f"apartamentos: stopped at the limit of {ld.MAX_PAGES} pages" in result.note
     assert result.complete is False
 
 
@@ -389,8 +420,76 @@ def test_collect_429_on_page_two_keeps_page_one():
     site = FakeSite(pages)
     result = ld.LeindeckerCollector().collect(site.client(), rent_search())
     assert [item.source_id for item in result.listings] == ["9501"]
-    assert "stopped on page 2" in result.note
+    assert "apartamentos: stopped on page 2" in result.note
     assert result.complete is False
+    assert DUPLEX_URL not in site.page_calls()  # the block ends the whole site
+
+
+def test_block_in_a_second_category_stops_every_later_category():
+    def pages(url):
+        if url.endswith("/robots.txt"):
+            return response(url, 404, "")
+        if category(url) == "duplex":
+            return response(url, 403, "forbidden")
+        return response(url, 200, search_html([title_row(1), row("9511")]))
+
+    site = FakeSite(pages)
+    result = ld.LeindeckerCollector().collect(
+        site.client(), rent_search(property_types=("apartment", "house"))
+    )
+    assert [item.source_id for item in result.listings] == ["9511"]  # kept, not complete
+    assert result.complete is False and "duplex: stopped on page 1" in result.note
+    assert [category(u) for u in site.page_calls()] == ["apartamentos", "duplex"]
+
+
+def test_each_category_is_complete_on_its_own_and_shared_listings_count_once():
+    def pages(url):
+        if url.endswith("/robots.txt"):
+            return response(url, 404, "")
+        return response(url, 200, search_html([title_row(1), row("9521")]))  # both categories
+
+    result = ld.LeindeckerCollector().collect(FakeSite(pages).client(), rent_search())
+    assert result.complete, result.note
+    assert [item.source_id for item in result.listings] == ["9521"]
+    assert result.reported_total == 2  # the sum of the two categories' totals
+
+
+def test_a_category_short_of_its_total_is_named_and_partial():
+    def pages(url):
+        if url.endswith("/robots.txt"):
+            return response(url, 404, "")
+        if category(url) == "duplex":
+            return response(url, 200, search_html([title_row(0)]))
+        return response(url, 200, search_html([title_row(3), row("9531")]))
+
+    result = ld.LeindeckerCollector().collect(FakeSite(pages).client(), rent_search())
+    assert result.complete is False
+    assert result.note == "apartamentos: read 1 of 3 listings"
+
+
+def test_empty_category_with_a_zero_total_is_complete():
+    def pages(url):
+        if url.endswith("/robots.txt"):
+            return response(url, 404, "")
+        if category(url) == "duplex":
+            return response(url, 200, search_html([title_row(0)]))
+        return response(url, 200, search_html([title_row(1), row("9541")]))
+
+    result = ld.LeindeckerCollector().collect(FakeSite(pages).client(), rent_search())
+    assert result.complete, result.note
+
+
+def test_empty_category_without_a_total_names_the_category():
+    def pages(url):
+        if url.endswith("/robots.txt"):
+            return response(url, 404, "")
+        if category(url) == "duplex":
+            return response(url, 200, "<html><body>novo layout</body></html>")
+        return response(url, 200, search_html([title_row(1), row("9551")]))
+
+    result = ld.LeindeckerCollector().collect(FakeSite(pages).client(), rent_search())
+    assert result.complete is False
+    assert "duplex: no listing and no total on the first page" in result.note
 
 
 def test_collect_buy_mode_is_a_note_and_no_request():
@@ -507,6 +606,8 @@ def test_the_total_in_the_title_makes_a_run_complete():
     def pages(url):
         if url.endswith("/robots.txt"):
             return response(url, 404, "")
+        if category(url) == "duplex":
+            return response(url, 200, search_html([title_row(0)]))
         return response(url, 200, search_html([title_row(2), row("9501"), row("9502")]))
 
     result = ld.LeindeckerCollector().collect(FakeSite(pages).client(), rent_search())
@@ -567,13 +668,13 @@ def test_overlapping_pages_do_not_stop_the_reading():
     )
     result = ld.LeindeckerCollector().collect(site.client(), rent_search())
     assert [item.source_id for item in result.listings] == ["9701", "9702", "9703"]
-    assert len(site.page_calls()) == 3
+    assert len(apartment_calls(site)) == 3
 
 
 def test_without_a_last_page_link_only_the_first_page_is_read():
     site = paged_site({1: [row("9801")], 2: [row("9802")]})  # no pagination links
     result = ld.LeindeckerCollector().collect(site.client(), rent_search())
-    assert len(site.page_calls()) == 1 and not result.complete
+    assert len(apartment_calls(site)) == 1 and not result.complete
 
 
 def test_an_empty_page_before_the_last_is_noted():
@@ -593,6 +694,8 @@ def test_the_total_bounds_the_last_page():
     def pages(url):
         if url.endswith("/robots.txt"):
             return response(url, 404, "")
+        if category(url) == "duplex":
+            return response(url, 200, search_html([title_row(0)]))
         return response(
             url, 200, search_html([title_row(2), row("9921"), row("9922")], pages=(59,))
         )
@@ -600,4 +703,4 @@ def test_the_total_bounds_the_last_page():
     site = FakeSite(pages)
     result = ld.LeindeckerCollector().collect(site.client(), rent_search())
     # 2 listings fit one page (+1 for overlap): at most 2 pages, not 59.
-    assert len(site.page_calls()) <= 2 and result.complete
+    assert len(apartment_calls(site)) <= 2 and result.complete

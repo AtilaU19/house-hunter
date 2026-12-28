@@ -34,13 +34,16 @@ from househunter.collectors.base import (
     property_type,
     stated_fee,
     text,
+    unlisted_fees,
 )
 from househunter.http import FetchError, PoliteClient
 from househunter.models import Listing
 
 BASE_URL = "https://www.auxiliadorapredial.com.br"
-# Configuration vocabulary -> the site's tipoImovel values.
-_TYPES = {"apartment": "apartamento", "penthouse": "cobertura", "studio": "kitnet-jk"}
+# Configuration vocabulary -> the site's tipoImovel values. Apartments have no
+# filter that holds them all: the site files garden apartments under a type of
+# their own, which "apartamento" leaves out.
+_TYPES = {"penthouse": "cobertura", "studio": "kitnet-jk"}
 _FLIGHT = re.compile(r'self\.__next_f\.push\(\[1,"((?:[^"\\]|\\.)*)"\]\)', re.DOTALL)
 _JSON_LD = re.compile(
     r'<script[^>]*type="application/ld\+json"[^>]*>(.*?)</script>', re.DOTALL | re.IGNORECASE
@@ -67,10 +70,12 @@ _KEEP = (
 MAX_PAGES = 100
 
 
-def search_url(search: Search, page: int) -> str:
+def search_url(search: Search, page: int, kind: str | None = None) -> str:
+    """URL of one search page. ``kind`` is one configured type (its own search),
+    or None for the search without a type filter."""
     params: dict[str, Any] = {}
-    if len(search.property_types) == 1 and search.property_types[0] in _TYPES:
-        params["tipoImovel"] = _TYPES[search.property_types[0]]
+    if kind is not None:
+        params["tipoImovel"] = _TYPES[kind]
     if search.min_bedrooms > 1:
         params["quartos"] = search.min_bedrooms  # "at least", as on the site
     if search.max_price is not None:
@@ -134,6 +139,8 @@ def from_page_data(item: dict[str, Any]) -> Listing:
     rent = stated_fee(values.get("valor"), "rent", zeros)
     condo = stated_fee(values.get("valorCondominio"), "condo_fee", zeros)
     tax = stated_fee(values.get("valorIptu"), "property_tax", zeros)
+    # The site's total closes the monthly cost: what it does not list is other fees.
+    other = unlisted_fees(values.get("valorTotal"), rent, condo, tax)
     lat, lon = (None, None)
     if isinstance(item.get("coordenadas"), str) and "," in item["coordenadas"]:
         lat, lon = coordinates(*item["coordenadas"].split(",", 1))
@@ -159,6 +166,7 @@ def from_page_data(item: dict[str, Any]) -> Listing:
         rent=rent,
         condo_fee=condo,
         property_tax=tax,
+        other_fees=other,
         area_m2=number(item.get("areaPrivativa")),
         bedrooms=count(item.get("dormitorios")),
         bathrooms=count(item.get("banheiros")),
@@ -324,6 +332,15 @@ def _clean_text(value: str) -> str | None:
     return cleaned or None
 
 
+def search_kinds(search: Search) -> tuple[str | None, ...]:
+    """One search per configured type when every type has a site filter, else
+    the single search without a type filter (every home, filtered later)."""
+    kinds = tuple(dict.fromkeys(search.property_types))
+    if kinds and all(kind in _TYPES for kind in kinds):
+        return kinds
+    return (None,)
+
+
 class AuxiliadoraCollector:
     name = "auxiliadora"
 
@@ -333,38 +350,67 @@ class AuxiliadoraCollector:
             result.note = "only rent searches are supported for this site so far"
             return result
         problems: list[str] = []
+        reasons: list[str] = []
+        totals: list[int | None] = []
+        stopped = False
+        for kind in search_kinds(search):
+            label = kind or "all types"
+            keys, total, stop = self._read_search(client, search, kind, result, problems)
+            totals.append(total)
+            if stop is not None:
+                problems.append(stop)
+                stopped = True
+                break
+            ok, why = completeness(len(keys), total)
+            if not ok:
+                reasons.append(f"{label}: {why}")
+        if not stopped and all(t is not None for t in totals):
+            result.reported_total = sum(t for t in totals if t is not None)
+        complete = not stopped and not reasons and not problems
+        result.complete = complete
+        result.note = "; ".join(problems + reasons)
+        return result
+
+    def _read_search(
+        self,
+        client: PoliteClient,
+        search: Search,
+        kind: str | None,
+        result: CollectResult,
+        problems: list[str],
+    ) -> tuple[set[str], int | None, str | None]:
+        """Read every page of one search. Returns the listings read in it, the
+        total the site reports for it and, when the reading stopped on a block
+        or an error, the reason."""
+        label = kind or "all types"
+        keys: set[str] = set()
+        total: int | None = None
         page = 1
         try:
             while True:
                 if page > MAX_PAGES:
-                    problems.append(f"stopped at the limit of {MAX_PAGES} pages")
+                    problems.append(f"{label}: stopped at the limit of {MAX_PAGES} pages")
                     break
-                url = search_url(search, page)
+                url = search_url(search, page, kind)
                 response = client.get(url, cache=False)
                 if response.status != 200:
                     raise CollectorError(f"HTTP {response.status} for {url}")
-                total, listings, page_problems = parse_search_page(response.text())
-                problems += page_problems
-                if total is not None:
-                    result.reported_total = total
-                before = len(result.listings)
+                page_total, listings, page_problems = parse_search_page(response.text())
+                problems += [f"{label}: {p}" for p in page_problems]
+                if page_total is not None:
+                    total = page_total
+                before = len(keys)
                 for listing in listings:
                     result.add(listing)
-                if len(result.listings) == before:
+                    keys.add(listing.source_id)
+                if len(keys) == before:
                     break  # an empty page, or one that repeats what was read
-                if (
-                    result.reported_total is not None
-                    and len(result.listings) >= result.reported_total
-                ):
+                if total is not None and len(keys) >= total:
                     break
                 page += 1
         except (FetchError, CollectorError) as exc:
-            result.note = f"stopped on page {page}: {exc}"
-            return result
-        complete, why = completeness(len(result.listings), result.reported_total)
-        result.complete = complete and not problems
-        result.note = "; ".join(problems + ([why] if why else []))
-        return result
+            return keys, total, f"{label}: stopped on page {page}: {exc}"
+        return keys, total, None
 
     def read(self, client: PoliteClient, listing: Listing) -> ListingPage:
         """Read one listing page; raises FetchError or CollectorError."""

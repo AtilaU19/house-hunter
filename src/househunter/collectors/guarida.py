@@ -118,6 +118,11 @@ def to_listing(item: dict[str, Any]) -> Listing:
     condo = stated_fee(values.get("condominio"), "condo_fee", zeros)
     tax = stated_fee(values.get("iptu"), "property_tax", zeros)
     service = stated_fee(values.get("servico"), "other_fees", zeros)
+    # The fire insurance is yearly and the site's total leaves it out: its
+    # monthly share is added to the service fee. With either of them missing
+    # (or printed as 0) the sum would be partial: other fees stay not informed.
+    yearly_fire = money(values.get("seguroFogo"))
+    fees = round(service + yearly_fire / 12, 2) if service and yearly_fire else None
     extra: dict[str, Any] = {}
     if zeros:
         extra["zero_reported"] = zeros
@@ -137,7 +142,7 @@ def to_listing(item: dict[str, Any]) -> Listing:
         rent=rent,
         condo_fee=condo,
         property_tax=tax,
-        other_fees=service,
+        other_fees=fees,
         area_m2=number(props.get("area")),
         bedrooms=count(props.get("dormitorios")),
         bathrooms=count(props.get("banheiro")),

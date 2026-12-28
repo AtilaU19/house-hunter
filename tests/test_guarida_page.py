@@ -88,7 +88,8 @@ def test_full_page_fields_come_from_the_page():
     assert listing.rent == 1500.0
     assert listing.condo_fee == 290.0
     assert listing.property_tax == 58.0
-    assert listing.other_fees == 39.0
+    # service fee 39 + the yearly fire insurance 375 / 12
+    assert listing.other_fees == 70.25
     assert listing.bedrooms == 2
     assert listing.bathrooms == 2
     assert listing.area_m2 == 68.0

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -214,26 +215,62 @@ def text(value: Any) -> str | None:
 
 
 # Site words for property types, mapped to the configuration's vocabulary.
+# Keys have no accents: the lookup folds the site word first (see _fold).
 PROPERTY_TYPES = {
     "apartamento": "apartment",
     "apartamentos": "apartment",
+    "apartamento-garden": "apartment",
+    "garden": "apartment",
     "cobertura": "penthouse",
+    "coberturas": "penthouse",
     "duplex": "apartment",
     "triplex": "apartment",
     "kitnet": "studio",
     "kitnet-jk": "studio",
+    "quitinete": "studio",
     "jk": "studio",
     "studio": "studio",
+    "studios": "studio",
+    "flat": "studio",
     "loft": "studio",
     "casa": "house",
+    "casas": "house",
     "sobrado": "house",
+    "casa-sobrado": "house",
     "casa-em-condominio": "house",
+    "casa-de-condominio": "house",
 }
 
 
+def _fold(word: str) -> str:
+    """Without accents: 'casa-em-condomínio' -> 'casa-em-condominio'."""
+    decomposed = unicodedata.normalize("NFKD", word)
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+
+
 def property_type(site_word: Any) -> str | None:
+    """The configuration's type for a site's word, or the word itself (lower
+    case, hyphenated) when it names no residential type."""
     word = text(site_word)
     if word is None:
         return None
     key = word.lower().replace(" ", "-")
-    return PROPERTY_TYPES.get(key, key)
+    return PROPERTY_TYPES.get(_fold(key), key)
+
+
+def unlisted_fees(
+    total: Any, rent: float | None, condo: float | None, tax: float | None
+) -> float | None:
+    """What a site's own stated monthly total leaves after the parts it states
+    (rent, condominium fee, property tax): the fees it does not list. Zero when
+    the total closes (within R$ 1). None when any part is missing, or when the
+    parts add up to more than the total (inconsistent, not guessed)."""
+    stated = money(total)
+    if stated is None or rent is None or condo is None or tax is None:
+        return None
+    difference = stated - (rent + condo + tax)
+    if difference < -1:
+        return None
+    if abs(difference) <= 1:
+        return 0.0
+    return round(difference, 2)

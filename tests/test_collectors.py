@@ -18,7 +18,14 @@ from househunter.collect import run_collection
 from househunter.collectors import COLLECTORS, Search
 from househunter.collectors import auxiliadora as aux
 from househunter.collectors import guarida as gu
-from househunter.collectors.base import coordinates, count, money, number, property_type
+from househunter.collectors.base import (
+    coordinates,
+    count,
+    money,
+    number,
+    property_type,
+    unlisted_fees,
+)
 from househunter.config import load_config
 from househunter.http import PoliteClient, RawResponse
 from househunter.state import StateStore
@@ -252,7 +259,8 @@ def test_guarida_listing_fields_and_missing_values():
     listing = gu.to_listing(guarida_item(1, 1500))
     assert listing.key == "guarida:9001"
     assert listing.url.startswith("https://guarida.com.br/imovel/alugar/")
-    assert (listing.rent, listing.condo_fee, listing.other_fees) == (1500, 300, 39)
+    # Service fee 39 plus the yearly fire insurance 375 spread over 12 months.
+    assert (listing.rent, listing.condo_fee, listing.other_fees) == (1500, 300, 70.25)
     assert listing.property_tax is None  # empty on the page: not informed, not 0
     assert listing.parking_spaces is None  # no "vaga" property: not informed
     assert (listing.street, listing.number) == ("Rua Exemplo", "101")
@@ -261,6 +269,41 @@ def test_guarida_listing_fields_and_missing_values():
     assert listing.property_type == "apartment"
     assert listing.extra["total_reported"] == 9999
     assert listing.extra["fire_insurance"] == 375
+
+
+def test_guarida_fire_insurance_is_a_monthly_share_of_the_other_fees():
+    item = guarida_item(1, 1500)
+    item["valores"]["seguroFogo"] = "R$ 1.000"
+    listing = gu.to_listing(item)
+    assert listing.other_fees == round(39 + 1000 / 12, 2)  # 122.33
+    assert listing.extra["fire_insurance"] == 1000  # the yearly amount, as stated
+
+
+def test_guarida_insurance_without_a_service_fee_is_not_partial():
+    item = guarida_item(1, 1500)
+    item["valores"]["servico"] = ""
+    listing = gu.to_listing(item)
+    assert listing.other_fees is None  # the sum would be partial: not informed
+    assert listing.extra["fire_insurance"] == 375
+
+
+def test_guarida_zero_service_fee_is_not_informed_even_with_insurance():
+    item = guarida_item(1, 1500)
+    item["valores"]["servico"] = "R$ 0"
+    listing = gu.to_listing(item)
+    assert listing.other_fees is None
+    assert listing.extra["zero_reported"] == ["other_fees"]
+
+
+@pytest.mark.parametrize("insurance", [None, "R$ 0"])
+def test_guarida_service_fee_without_insurance_is_not_the_whole(insurance):
+    item = guarida_item(1, 1500)
+    if insurance is None:
+        del item["valores"]["seguroFogo"]
+    else:
+        item["valores"]["seguroFogo"] = insurance
+    listing = gu.to_listing(item)
+    assert listing.other_fees is None  # a zero is not trusted: to confirm
 
 
 def test_guarida_zero_coordinates_are_missing():
@@ -402,7 +445,7 @@ def test_auxiliadora_reads_every_page():
     assert len(pages) == 3
     assert pages[0] == (
         "https://www.auxiliadorapredial.com.br/alugar/residencial/cidade-exemplo"
-        "?tipoImovel=apartamento&quartos=2&valorMax=2500"
+        "?quartos=2&valorMax=2500"
     )
     assert pages[1].endswith("&page=2")
 
@@ -446,6 +489,109 @@ def test_auxiliadora_fewer_than_reported_is_partial():
     assert not result.complete and "read 1 of 30" in result.note
 
 
+@pytest.mark.parametrize(
+    "total, condo, tax, expected",
+    [
+        (2039, 400, 100, 39.0),  # the total leaves the service fee
+        (2000, 400, 100, 0.0),  # the total closes: no other fee
+        (2000.5, 400, 100, 0.0),  # within R$ 1 counts as closed
+        (1000, 400, 100, None),  # the parts exceed the total: inconsistent
+        (None, 400, 100, None),  # no total stated
+        (2039, 0, 100, None),  # condominium printed as 0: not trusted
+        (2039, 400, 0, None),  # property tax printed as 0: not trusted
+    ],
+)
+def test_auxiliadora_other_fees_are_what_the_total_leaves(total, condo, tax, expected):
+    item = aux_item(
+        1,
+        1500,
+        valores={"valor": 1500, "valorCondominio": condo, "valorIptu": tax, "valorTotal": total},
+    )
+    assert aux.from_page_data(item).other_fees == expected
+
+
+def test_auxiliadora_other_fees_stay_unknown_when_the_site_prints_no_tax():
+    listing = aux.from_page_data(aux_item(1, 1500))  # the default item prints IPTU 0
+    assert listing.other_fees is None and listing.property_tax is None
+
+
+def aux_typed_site(inventory: dict[str, list], totals: dict[str, int] | None = None, *, block=None):
+    """Searches filtered by tipoImovel; ``inventory`` maps the site's type word
+    to the listings it holds. ``block`` names one type answered with HTTP 403."""
+    totals = totals or {}
+
+    def pages(url):
+        q = {k: v[0] for k, v in parse_qs(urlsplit(url).query).items()}
+        kind = q.get("tipoImovel")
+        if block and kind == block:
+            return RawResponse(403, url, {}, b"forbidden")
+        chunk = inventory.get(kind, [])
+        return html_page(aux_html(chunk, totals.get(kind, len(chunk))))
+
+    return FakeSite(pages)
+
+
+def aux_kind(code: int, slug: str) -> dict:
+    return aux_item(code, 900 + code, categoria={"nome": slug.title(), "slug": slug})
+
+
+def aux_kinds_requested(site) -> list:
+    return [parse_qs(urlsplit(c).query).get("tipoImovel") for c in site.calls if "robots" not in c]
+
+
+def test_auxiliadora_one_search_per_type_that_has_a_filter():
+    inventory = {
+        "cobertura": [aux_kind(i, "cobertura") for i in range(3)],
+        "kitnet-jk": [aux_kind(20 + i, "kitnet-jk") for i in range(2)],
+    }
+    site = aux_typed_site(inventory)
+    search = rent_search(property_types=("penthouse", "studio"))
+    result = aux.AuxiliadoraCollector().collect(site.client(), search)
+    assert result.complete, result.note
+    assert len(result.listings) == 5 and result.reported_total == 5
+    assert aux_kinds_requested(site) == [["cobertura"], ["kitnet-jk"]]
+
+
+@pytest.mark.parametrize("types", [("apartment",), ("house",), ("apartment", "studio")])
+def test_auxiliadora_apartments_are_searched_without_a_type_filter(types):
+    # The site files garden apartments under a type of their own, which its
+    # "apartamento" filter leaves out: the run would look complete without them.
+    inventory = {None: [aux_kind(1, "apartamento"), aux_kind(2, "apartamento-garden")]}
+    site = aux_typed_site(inventory)
+    result = aux.AuxiliadoraCollector().collect(site.client(), rent_search(property_types=types))
+    assert result.complete and aux_kinds_requested(site) == [None]
+    assert [x.property_type for x in result.listings] == ["apartment", "apartment"]
+
+
+def test_auxiliadora_block_in_one_type_stops_the_rest():
+    site = aux_typed_site({}, block="cobertura")
+    search = rent_search(property_types=("penthouse", "studio"))
+    result = aux.AuxiliadoraCollector().collect(site.client(), search)
+    assert not result.complete and "penthouse: stopped on page 1" in result.note
+    assert aux_kinds_requested(site) == [["cobertura"]]  # the studio search never ran
+
+
+def test_auxiliadora_a_type_short_of_its_total_is_named():
+    inventory = {
+        "cobertura": [aux_kind(i, "cobertura") for i in range(2)],
+        "kitnet-jk": [aux_kind(30, "kitnet-jk")],
+    }
+    site = aux_typed_site(inventory, totals={"kitnet-jk": 2})
+    search = rent_search(property_types=("penthouse", "studio"))
+    result = aux.AuxiliadoraCollector().collect(site.client(), search)
+    assert not result.complete and result.reported_total == 4  # 2 + 2 as stated
+    assert result.note == "studio: read 1 of 2 listings"
+
+
+def test_auxiliadora_type_without_a_site_filter_uses_one_unfiltered_search():
+    site = aux_site(3)
+    search = rent_search(property_types=("apartment", "other"))
+    result = aux.AuxiliadoraCollector().collect(site.client(), search)
+    assert result.complete and len(result.listings) == 3
+    first = [c for c in site.calls if "robots" not in c][0]
+    assert "tipoImovel" not in first
+
+
 def test_auxiliadora_request_cap_keeps_what_was_read():
     site = aux_site(100)
     result = aux.AuxiliadoraCollector().collect(site.client(max_requests_per_host=3), rent_search())
@@ -479,6 +625,51 @@ def test_auxiliadora_request_cap_keeps_what_was_read():
 )
 def test_money(raw, expected):
     assert money(raw) == expected
+
+
+@pytest.mark.parametrize(
+    "site_word, expected",
+    [
+        ("Apartamento Garden", "apartment"),
+        ("garden", "apartment"),
+        ("Casa Sobrado", "house"),
+        ("casa-em-condomínio", "house"),
+        ("Casa de Condomínio", "house"),
+        ("Studios", "studio"),
+        ("Coberturas", "penthouse"),
+        ("Casas", "house"),
+        ("Flat", "studio"),
+        ("Quitinete", "studio"),
+        ("Kitnet Jk", "studio"),
+        ("Sala", "sala"),  # commercial words stay unknown
+        ("Loja", "loja"),
+        ("Prédio", "prédio"),
+        ("Galpão", "galpão"),  # an unknown accented word is kept as it is
+    ],
+)
+def test_property_type_words_fold_accents_and_keep_unknown_words(site_word, expected):
+    assert property_type(site_word) == expected
+
+
+@pytest.mark.parametrize(
+    "total, rent, condo, tax, expected",
+    [
+        (2000, 1500, 300, 0, 200.0),  # the rest is other fees
+        (2000, 1500, 300, 100, 100.0),
+        (2000, 1500, 300, 0.5, 199.5),
+        (2000.4, 1500, 300, 200, 0.0),  # within R$ 1: closed
+        (1999.5, 1500, 300, 200, 0.0),
+        (1000, 1500, 300, 0, None),  # the parts exceed the total
+        (None, 1500, 300, 0, None),
+        (2000, None, 300, 0, None),
+        (2000, 1500, None, 0, None),
+        (2000, 1500, 300, None, None),
+        ("R$ 2.000", 1500, 300, 0, 200.0),
+        (2000.333, 1500, 300, 0.001, 200.33),
+    ],
+)
+def test_unlisted_fees(total, rent, condo, tax, expected):
+    assert unlisted_fees(total, rent, condo, tax) == expected
 
 
 def test_other_helpers():

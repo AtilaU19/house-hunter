@@ -40,9 +40,16 @@ from househunter.models import Listing
 
 BASE_URL = "https://www.leindecker.com.br"
 _SITE_PREFIX = BASE_URL + "/"
-# Configuration vocabulary -> the site's category word. Several or unknown
-# types use "imoveis", which holds every type (a superset, filtered later).
-_TYPE_WORDS = {"apartment": "apartamentos", "house": "casas"}
+# Configuration vocabulary -> the site's category words, one search each. A
+# type with no word (or no type at all) uses "imoveis", which holds every type
+# (a superset, filtered later) but hits the page limit on a large city.
+_TYPE_WORDS = {
+    "apartment": ("apartamentos", "duplex"),
+    "penthouse": ("coberturas",),
+    "studio": ("studios",),
+    "house": ("casas", "casas-em-condominio"),
+}
+_ALL_WORDS = ("imoveis",)
 MAX_PAGES = 60
 _REFERENCE = re.compile(r"^\$L?([0-9a-f]+)$")
 _TOTAL = re.compile(r"^\s*(\d[\d.]*)\s+\w")
@@ -58,9 +65,15 @@ _BREAK_TAGS = re.compile(r"<\s*br\s*/?\s*>|</\s*(?:p|div|li|h\d)\s*>", re.IGNORE
 _ANY_TAG = re.compile(r"<[^>]+>")
 
 
-def search_url(search: Search, page: int) -> str:
+def category_words(search: Search) -> tuple[str, ...]:
+    """The category words to search, one search each, without repeats."""
     types = search.property_types
-    word = _TYPE_WORDS.get(types[0], "imoveis") if len(types) == 1 else "imoveis"
+    if not types or any(kind not in _TYPE_WORDS for kind in types):
+        return _ALL_WORDS
+    return tuple(dict.fromkeys(word for kind in types for word in _TYPE_WORDS[kind]))
+
+
+def search_url(search: Search, page: int, word: str) -> str:
     location = quote(search.setting("location"), safe="+-")
     url = f"{BASE_URL}/busca/finalidade/alugar/cidade/{location}/categorias/{word}/"
     if page > 1:
@@ -285,49 +298,80 @@ class LeindeckerCollector:
             result.note = "only rent searches are supported for this site so far"
             return result
         problems: list[str] = []
+        reasons: list[str] = []
+        totals: list[int | None] = []
+        stopped = False
+        for word in category_words(search):
+            keys, total, stop = self._read_category(client, search, word, result, problems)
+            totals.append(total)
+            if stop is not None:
+                problems.append(stop)
+                stopped = True  # a block or error ends the whole site
+                break
+            ok, why = completeness(len(keys), total)
+            if not ok:
+                reasons.append(f"{word}: {why}")
+        if not stopped and all(t is not None for t in totals):
+            result.reported_total = sum(t for t in totals if t is not None)
+        result.complete = not stopped and not reasons and not problems
+        result.note = "; ".join(problems + reasons)
+        return result
+
+    def _read_category(
+        self,
+        client: PoliteClient,
+        search: Search,
+        word: str,
+        result: CollectResult,
+        problems: list[str],
+    ) -> tuple[set[str], int | None, str | None]:
+        """Read every page of one category. Returns the listings read in it, the
+        total the site reports for it and, when the reading stopped on a block
+        or an error, the reason."""
+        keys: set[str] = set()
+        total: int | None = None
         page = 1
         last: int | None = None
         try:
             while True:
-                url = search_url(search, page)
+                url = search_url(search, page, word)
                 response = client.get(url, cache=False)
                 if response.status != 200:
                     raise CollectorError(f"HTTP {response.status} for {url}")
-                listings, page_last, page_problems, total = parse_search_page(response.text())
-                problems += page_problems
+                listings, page_last, page_problems, page_total = parse_search_page(response.text())
+                problems += [f"{word}: {p}" for p in page_problems]
                 if page == 1:
                     last = page_last
-                    result.reported_total = total
+                    total = page_total
                     if last is not None and total is not None and listings:
                         # Never more pages than the total can fill (plus one
                         # for the overlap), whatever a stray link says.
                         last = min(last, -(-total // len(listings)) + 1)
                     if not listings and total is None:
                         problems.append(
-                            "no listing and no total on the first page: the layout may have changed"
+                            f"{word}: no listing and no total on the first page: "
+                            "the layout may have changed"
                         )
                 for listing in listings:
                     result.add(listing)
+                    keys.add(listing.source_id)
                 # The site's pages overlap (a listing can show on two pages in a
                 # row), so a page of repeats does not mean the end: only an
                 # empty page or the last page does. A page whose cards all
                 # failed to read is not empty (its problems are noted).
                 if not listings and not page_problems:
                     if last is not None and page < last:
-                        problems.append(f"page {page} of {last} was empty")
+                        problems.append(f"{word}: page {page} of {last} was empty")
                     break
                 if last is None or page >= last:
                     break
                 if page >= MAX_PAGES:
-                    problems.append(f"stopped at the limit of {MAX_PAGES} pages")
+                    problems.append(f"{word}: stopped at the limit of {MAX_PAGES} pages")
                     break
                 page += 1
         except (FetchError, CollectorError) as exc:
-            problems.append(f"stopped on page {page}: {exc}")
-        complete, why = completeness(len(result.listings), result.reported_total)
-        result.complete = complete and not problems
-        result.note = "; ".join(problems + ([why] if why else []))
-        return result
+            return keys, total, f"{word}: stopped on page {page}: {exc}"
+        return keys, total, None
 
     def read(self, client: PoliteClient, listing: Listing) -> ListingPage:
         """Read one listing page; raises FetchError or CollectorError."""
