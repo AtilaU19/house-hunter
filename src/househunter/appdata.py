@@ -40,10 +40,15 @@ def neighborhood_names(region: Region, folder: Path) -> list[str] | None:
     return sorted({display_name(n) for n in names})
 
 
+def city_name(region: Region) -> str:
+    """The city and its state: the page is only about Brazil, so the country says nothing."""
+    return region.name.removesuffix(", Brazil")
+
+
 def region_view(region: Region, folder: Path, language: str) -> dict[str, Any]:
     return {
         "id": region.id,
-        "name": region.name,
+        "name": city_name(region),
         "bbox": list(region.bbox),
         "sites": {mode: usable_sites(region, mode) for mode in ("rent", "buy")},
         "flood_maps": [

@@ -166,7 +166,7 @@ def test_state_lists_the_searches_and_the_broken_ones_with_their_problems(app, f
         ("local", "rent"),
     ]
     assert answer["searches"][0]["problems"] and answer["language"] == "en"
-    assert answer["regions"] == [{"id": "porto_alegre", "name": "Porto Alegre, RS, Brazil"}]
+    assert answer["regions"] == [{"id": "porto_alegre", "name": "Porto Alegre, RS"}]
     assert call(app, "GET", "/api/searches/local-bad")[0] == 422
 
 
@@ -382,6 +382,36 @@ def test_every_text_exists_in_both_languages():
     assert sorted(used - set(text["en"])) == []
 
 
+def _light(color):
+    parts = [int(color[i : i + 2], 16) / 255 for i in (1, 3, 5)]
+    parts = [x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in parts]
+    return 0.2126 * parts[0] + 0.7152 * parts[1] + 0.0722 * parts[2]
+
+
+def _contrast(a, b):
+    high, low = sorted((_light(a), _light(b)), reverse=True)
+    return (high + 0.05) / (low + 0.05)
+
+
+def test_colors_have_the_contrast_of_wcag_aa():
+    style = (TEMPLATES / "app.css").read_text(encoding="utf-8")
+    script = (TEMPLATES / "app.js").read_text(encoding="utf-8")
+    color = dict(re.findall(r"--([a-z-]+): (#[0-9a-f]{6});", style))
+    text = [
+        (x, y) for x in ("ink", "muted", "accent", "warn", "bad") for y in ("surface", "ground")
+    ]
+    text += [("accent-dark", "accent-soft"), ("warn", "warn-soft"), ("bad", "bad-soft")]
+    text += [("surface", "accent"), ("surface", "bad")]
+    assert [p for p in text if _contrast(color[p[0]], color[p[1]]) < 4.5] == []
+    edges = [(x, y) for x in ("edge", "accent") for y in ("surface", "ground", "accent-soft")]
+    edges.remove(("edge", "accent-soft"))  # no field stands on it
+    assert [p for p in edges if _contrast(color[p[0]], color[p[1]]) < 3] == []
+    # The score of a home is white over the color of its tier.
+    marks = re.findall(r"#[0-9a-f]{6}", re.search(r"TIER_COLORS = \[(.*?)\]", script)[1])
+    marks += re.findall(r"(?:FAIL|NO_TIER)_COLOR = '(#[0-9a-f]{6})'", script)
+    assert len(marks) == 7 and [m for m in marks if _contrast(m, "#ffffff") < 4.5] == []
+
+
 def test_the_page_never_writes_html_from_data():
     script = (TEMPLATES / "app.js").read_text(encoding="utf-8")
     assert not re.search(r"innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(", script)
@@ -398,7 +428,7 @@ def test_amounts_are_read_as_people_write_them(tmp_path):
               "-30.03,-51.22": [-30.03, -51.22], "x": None, "-30,03": None}  # fmt: skip
     program = tmp_path / "run.js"
     program.write_text(
-        "const node={addEventListener(){}};globalThis.window=node;"
+        "const node={addEventListener(){},matchMedia:()=>node};globalThis.window=node;"
         "globalThis.document={addEventListener(){},getElementById:()=>node};"
         "globalThis.location={search:''};globalThis.fetch=()=>new Promise(()=>{});\n"
         + (TEMPLATES / "app.js").read_text(encoding="utf-8")

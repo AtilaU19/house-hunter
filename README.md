@@ -111,13 +111,13 @@ active or gone and the latest collection runs.
   to `config/backups/` before each change.
 - **Homes**: the homes that pass, in a list and on a map, with the reason for each
   score, what is still to confirm, the flood maps drawn over the city and the link of
-  each listing. The rejected ones can be shown too, each with its reason. **Download
+  each listing. The ones outside the criteria can be shown too, each with its reason. **Download
   files** gives the spreadsheet (`.xlsx`) and [the map to install inside
   it](#the-map-inside-the-spreadsheet), with instructions.
 
 **Search the sites** runs every step and can take from minutes to more than an
-hour, since each site is asked for one page at a time, with a pause. **Redo the
-results** only applies the criteria to the listings already stored. One run goes at a
+hour, since each site is asked for one page at a time, with a pause. **Apply the
+criteria again** only applies them to the listings already stored. One run goes at a
 time, the page shows how far it is, and it can be stopped. Closing the program
 (Ctrl+C in the terminal) stops the run too.
 
@@ -127,6 +127,10 @@ the program opens, so do not share it. Your criteria and results stay in your
 folder, unless you fill in a Google Sheet to receive them too. The background of the map comes from OpenStreetMap, which therefore sees which
 areas you look at. `--port` chooses the port and `--no-browser` only prints the
 address.
+
+It is made to work with the keyboard alone, with a screen reader, on narrow screens and
+with the system's high contrast and reduced motion. The list has every home of the map in
+text.
 
 ## Collectors
 

@@ -37,7 +37,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from househunter import __version__
-from househunter.appdata import region_view, results_view
+from househunter.appdata import city_name, region_view, results_view
 from househunter.config import MODES, Config, ConfigError, Region, load_config, load_region
 from househunter.http import PROGRESS_ENV, FetchError, PoliteClient
 from househunter.layers import LayerError
@@ -413,7 +413,7 @@ class App:
         for region, path in self._region_files().items():
             loaded = load_region(path, problems := [])
             if loaded is not None and not problems:
-                regions.append({"id": region, "name": loaded.name})
+                regions.append({"id": region, "name": city_name(loaded)})
         return {
             "version": __version__,
             "language": self.language,

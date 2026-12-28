@@ -5,7 +5,7 @@
 const KEY = new URLSearchParams(location.search).get('key') || '';
 const TIER_COLORS = ['#0f7b56', '#2563ab', '#7c4fc0', '#a8560b', '#4b5a53'];
 const FAIL_COLOR = '#b3262b';
-const NO_TIER_COLOR = '#6b7a73';
+const NO_TIER_COLOR = '#54625b';
 const FLOOD_COLORS = ['#1597c9', '#5b6fd6', '#0c8f8f', '#8a63c7'];
 const PAGE = 60;
 const CEILING = { rent: 'max_monthly_total', buy: 'max_price' };
@@ -47,6 +47,43 @@ function el(tag, attributes, ...children) {
   node.append(...children.flat(3).filter((c) => c !== null && c !== undefined && c !== false));
   return node;
 }
+
+// What a screen reader hears, without anything on the screen. Only the last text of a
+// quick series is said.
+let sayTimer = null;
+function say(text) {
+  clearTimeout(sayTimer);
+  sayTimer = setTimeout(() => { if ($('live').textContent !== text) $('live').textContent = text; }, 500);
+}
+
+const CONTROLS = 'button, input, select, summary, a[href]';
+const sign = (n) => n.id || n.dataset.id || n.tagName + (n.getAttribute('aria-label') || (n.tagName === 'SELECT' ? '' : n.textContent.replace(' •', '')));
+
+// Draws a part of the page again without taking the keyboard out of it: the same control
+// is focused again or, when it is gone, the one now in its place.
+function keepFocus(root, draw) {
+  const held = document.activeElement;
+  const inside = held && root().contains(held);
+  const list = () => [...root().querySelectorAll(CONTROLS)].filter((n) => !n.disabled && n.offsetParent !== null);
+  const before = inside ? list() : [];
+  const at = before.indexOf(held);
+  draw();
+  if (!inside || document.contains(document.activeElement) && document.activeElement !== document.body) return;
+  const now = list();
+  const same = now.filter((n) => sign(n) === sign(held));
+  const next = same.sort((a, b) => Math.abs(now.indexOf(a) - at) - Math.abs(now.indexOf(b) - at))[0]
+    || now[Math.min(Math.max(at, 0), now.length - 1)];
+  if (next) next.focus({ preventScroll: true });
+}
+
+function focusOn(node) {
+  if (!node) return;
+  if (!node.matches(CONTROLS)) node.tabIndex = -1;
+  node.focus({ preventScroll: true });
+}
+
+const narrow = window.matchMedia('(max-width: 900px)');
+const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 const button = (text, onclick, kind, more) =>
   el('button', { type: 'button', class: 'btn ' + (kind || ''), onclick, ...more }, text);
@@ -141,12 +178,15 @@ function explain(problem) {
 let toastTimer = null;
 function toast(text, bad) {
   const node = $('toast');
-  node.textContent = text;
+  const hide = () => { node.hidden = true; };
+  node.replaceChildren(el('span', null, text), el('button', { type: 'button', 'aria-label': t('close'), onclick: hide }, '×'));
   node.className = bad ? 'bad' : '';
   node.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { node.hidden = true; }, bad ? 9000 : 5000);
+  toastTimer = setTimeout(hide, 6000 + 60 * text.length);
 }
+// A warning about one screen means nothing in the next one.
+const forget = () => { if ($('toast').className === 'bad') $('toast').hidden = true; };
 
 function complain(error) {
   if (!error || !error.problems) {
@@ -163,6 +203,7 @@ function dialog(wide, ...children) {
   const node = $('dialog');
   node.className = wide ? 'wide' : '';
   node.replaceChildren(...children.flat().filter(Boolean));
+  node.querySelector('h2').id = 'dialog-title';
   if (!node.open) node.showModal();
   return node;
 }
@@ -175,6 +216,10 @@ const running = () => app.job && (app.job.status === 'running' || app.job.status
 const dirty = () => form !== null && !same(form.data, form.saved);
 
 function drawTop() {
+  keepFocus(() => $('top'), drawTopNow);
+}
+
+function drawTopNow() {
   document.documentElement.lang = lang();
   document.title = t('title');
   const making = tab === 'new' || (form !== null && !form.id);
@@ -184,9 +229,9 @@ function drawTop() {
     making ? el('option', { value: '' }, t('new_search')) : null,
     app.searches.map((s) => el('option', { value: s.id }, s.name + (s.mode ? ' · ' + t('mode_' + s.mode) : ''))));
   pick.value = making ? '' : current || '';
-  const tabs = el('div', { class: 'tabs', role: 'tablist' },
+  const tabs = el('nav', { class: 'tabs', 'aria-label': t('title') },
     ['results', 'form'].map((name) => el('button', {
-      type: 'button', role: 'tab', 'aria-selected': String(tab === name),
+      type: 'button', 'aria-current': tab === name ? 'page' : null,
       onclick: guard(() => showTab(name)),
     }, t('tab_' + name) + (name === 'form' && dirty() ? ' •' : ''))));
   $('top').replaceChildren(...[
@@ -228,6 +273,8 @@ async function load(mine, work) {
 
 async function showTab(name) {
   const mine = ++screen;
+  forget();
+  cover(false);
   tab = name;
   const chosen = search();
   if (!chosen) { startNew(); return; }
@@ -270,6 +317,8 @@ async function run(kind, more) {
   app.job = await ask('job', { kind, search: current, ...more });
   showLog = false;
   follow();
+  // The button pressed is now off: the keyboard goes to the one that stops the run.
+  focusOn([...document.querySelectorAll('#job .btn')].pop());
 }
 
 function follow() {
@@ -325,6 +374,13 @@ function drawJob() {
   node.hidden = !job || job.dismissed;
   if (node.hidden) return;
   node.className = job.status;
+  node.setAttribute('aria-label', t('job'));
+  keepFocus(() => node, () => drawJobNow(node, job));
+}
+
+let told = ''; // the last step or ending said to a screen reader
+
+function drawJobNow(node, job) {
   const minutes = Math.floor(job.seconds / 60);
   const time = minutes + ':' + String(job.seconds % 60).padStart(2, '0');
   let text = t('job_' + job.status);
@@ -333,6 +389,7 @@ function drawJob() {
     else if (!job.step) text = t('job_starting');
     else text = t('job_running', { step: job.step, steps: job.steps, name: t('step_' + job.step_name) });
   }
+  if (told !== text) { told = text; say(text); }
   const asked = Object.entries(job.requests).map(([site, n]) =>
     t('job_requests', { n, site: site.replace(/^www\./, '') })).pop();
   const old = node.querySelector('pre');
@@ -364,6 +421,8 @@ let fresh = null; // the choices of the first screen
 function startNew() {
   if (!leave()) return;
   screen += 1;
+  forget();
+  cover(false);
   tab = 'new';
   fresh = { mode: null, region: app.regions.length ? app.regions[0].id : 'other', place: '' };
   drawTop();
@@ -372,6 +431,10 @@ function startNew() {
 
 function drawNew() {
   view = null;
+  keepFocus(() => $('main'), drawNewNow);
+}
+
+function drawNewNow() {
   $('main').replaceChildren(el('div', { class: 'start' },
     el('h2', null, t('welcome')),
     el('p', null, t('welcome_hint')),
@@ -426,24 +489,37 @@ async function loadForm() {
 let unread = new Map(); // field -> true while its text is not a number
 
 function changed() {
-  const mark = document.querySelector('.tabs [role=tab]:nth-child(2)');
+  const mark = document.querySelector('.tabs button:nth-child(2)');
   if (mark) mark.textContent = t('tab_form') + (dirty() ? ' •' : '');
   drawSave();
 }
 
-const hint = (key) => (app.text[key] === undefined ? null : el('span', { class: 'hint' }, t(key)));
+const hint = (key) => (app.text[key] === undefined ? null : el('span', { class: 'hint', id: 'h-' + key }, t(key)));
+
+// Drawing again waits for the keyboard to reach the next field: done while a field is
+// being left, it would take the next one away.
+const later = (node, work) => setTimeout(() => { if (node.isConnected) work(); });
 
 function numberInput(object, key, field, options) {
-  const { parse = parseNumber, unit, digits = 2, placeholder } = options || {};
+  const { parse = parseNumber, unit, digits = 2, placeholder, label, required } = options || {};
   const shown = () => (given(object[key]) ? number(object[key], digits) : '');
   const input = el('input', {
     type: 'text', inputmode: 'decimal', id: 'f-' + field, value: shown(), placeholder, autocomplete: 'off',
+    'aria-label': label, 'aria-required': required ? 'true' : null,
+    // Known while it is typed, so that the save button is ready before the field is left.
+    oninput: (e) => {
+      const value = parse(e.target.value);
+      if (Number.isNaN(value) || unread.has(field)) return;
+      object[key] = value;
+      changed();
+    },
     onchange: (e) => {
       const value = parse(e.target.value);
       const box = e.target.closest('[data-field]');
       if (Number.isNaN(value)) {
         unread.set(field, true);
-        flag(box, t('err_number'));
+        flag(box, t('err_number'), e.target);
+        drawSave();
         return;
       }
       unread.delete(field);
@@ -451,7 +527,7 @@ function numberInput(object, key, field, options) {
       object[key] = value;
       e.target.value = shown();
       changed();
-      if (options && options.then) options.then();
+      if (options && options.then) later(input, options.then);
     },
   });
   if (options && options.before) return el('div', { class: 'with' }, el('span', { class: 'muted' }, options.before), input);
@@ -460,8 +536,18 @@ function numberInput(object, key, field, options) {
 
 function numberField(key, options) {
   return el('div', { class: 'field', 'data-field': key },
-    el('label', { for: 'f-' + key }, t(key)),
-    numberInput(form.data, key, key, options), hint(key + '_hint'));
+    el('label', { for: 'f-' + key }, t(key), options && options.required ? el('span', { class: 'hint' }, ' (' + t('required') + ')') : null),
+    explained(numberInput(form.data, key, key, options), key), hint(key + '_hint'));
+}
+
+// The text under a field is read with it.
+function explained(node, key) {
+  const input = node.matches('input') ? node : node.querySelector('input');
+  if (app.text[key + '_hint'] !== undefined) {
+    input.dataset.hint = 'h-' + key + '_hint';
+    input.setAttribute('aria-describedby', input.dataset.hint);
+  }
+  return node;
 }
 
 function checkField(object, key, field, label, then) {
@@ -484,11 +570,21 @@ function choice(object, key, options, then, attributes) {
   return node;
 }
 
-function flag(box, message) {
+// Marks a field as wrong, for the eyes and for a screen reader, or clears the mark.
+function flag(box, message, input) {
   if (!box) return;
+  const describe = (node, more) => {
+    const ids = [node.dataset.hint, more].filter(Boolean).join(' ');
+    if (ids) node.setAttribute('aria-describedby', ids); else node.removeAttribute('aria-describedby');
+  };
   box.classList.toggle('invalid', Boolean(message));
   box.querySelectorAll(':scope > .error').forEach((n) => n.remove());
-  if (message) box.append(el('div', { class: 'error' }, message));
+  box.querySelectorAll('[aria-invalid]').forEach((n) => { n.removeAttribute('aria-invalid'); describe(n); });
+  if (!message) return;
+  const id = 'e-' + box.dataset.field;
+  box.append(el('div', { class: 'error', id }, message));
+  const wrong = input || box.querySelector('input:not([type=checkbox]):not([type=range])') || box.querySelector('input, select');
+  if (wrong) { wrong.setAttribute('aria-invalid', 'true'); describe(wrong, id); }
 }
 
 const card = (id, ...children) =>
@@ -497,7 +593,7 @@ const card = (id, ...children) =>
 // A part of the form drawn again by itself when its own answers change it.
 function part(draw) {
   const node = el('div');
-  const again = () => node.replaceChildren(...[draw(again)].flat(3).filter(Boolean));
+  const again = () => keepFocus(() => node, () => node.replaceChildren(...[draw(again)].flat(3).filter(Boolean)));
   again();
   return node;
 }
@@ -524,7 +620,7 @@ const SECTIONS = {
       const then = { then: again };
       return [
         el('div', { class: 'fields' },
-          numberField(CEILING[d.mode], { before: 'R$' }),
+          numberField(CEILING[d.mode], { before: 'R$', required: true }),
           d.mode === 'buy' ? numberField('max_price_with_parking', cash) : null,
           numberField('max_condo_fee', { ...cash, then: () => { again(); redraw('weights'); } }),
           given(d.max_condo_fee) ? numberField('max_condo_fee_exception', { ...cash, ...then }) : null,
@@ -562,9 +658,9 @@ const SECTIONS = {
         el('span', { class: 'label' }, t('min_area_by_bedrooms')), hint('min_area_by_bedrooms_hint'),
         part((again) => [
           d.min_area_by_bedrooms.map((pair, i) => el('div', { class: 'with', style: 'margin:6px 0;max-width:400px' },
-            numberInput(pair, 0, 'area-rooms-' + i, { digits: 0, unit: t('rooms') }),
-            numberInput(pair, 1, 'area-m2-' + i, { unit: 'm²' }),
-            button(t('remove'), () => { d.min_area_by_bedrooms.splice(i, 1); changed(); again(); }, 'plain'))),
+            numberInput(pair, 0, 'area-rooms-' + i, { digits: 0, unit: t('rooms'), label: t('rule_rooms', { n: i + 1 }) }),
+            numberInput(pair, 1, 'area-m2-' + i, { unit: 'm²', label: t('rule_area', { n: i + 1 }) }),
+            button(t('remove'), () => { d.min_area_by_bedrooms.splice(i, 1); changed(); again(); }, 'plain', { 'aria-label': t('remove') + ', ' + t('rule', { n: i + 1 }) }))),
           button('+ ' + t('add_area'), () => { d.min_area_by_bedrooms.push([1, null]); changed(); again(); }, 'plain'),
         ])));
   },
@@ -648,7 +744,7 @@ const SECTIONS = {
               [d.tiers[i - 1], d.tiers[i]] = [d.tiers[i], d.tiers[i - 1]];
               update();
             }, 'plain') : null,
-            button(t('remove'), () => { d.tiers.splice(i, 1); update(); }, 'plain')),
+            button(t('remove'), () => { d.tiers.splice(i, 1); update(); }, 'plain', { 'aria-label': t('remove') + ' ' + tier.label })),
           kind(tier) === 'names' ? names(tier, 'neighborhoods', used, update) : null,
           kind(tier) === 'near' ? el('div', { class: 'fields' },
             el('div', { class: 'field' }, el('span', { class: 'label' }, t('near_place')),
@@ -678,22 +774,28 @@ const SECTIONS = {
         () => { again(); redraw('weights'); })),
       d.flood_enabled ? [
         el('p', { class: 'hint', style: 'margin:10px 0' }, t('flood_hint')),
-        maps.map((map) => {
-          const asked = d.flood_maps[map.id];
-          return el('div', { class: 'flood', 'data-field': 'flood.' + map.id },
-            el('label', { class: 'check label' }, el('input', { type: 'checkbox', checked: Boolean(asked), onchange: (e) => {
-              if (e.target.checked) d.flood_maps[map.id] = { min_distance_m: map.min_distance_m, required: true };
-              else delete d.flood_maps[map.id];
-              changed();
-              again();
-              redraw('weights');
-            } }), map.name),
-            asked ? el('div', { title: t('flood_distance') }, numberInput(asked, 'min_distance_m', 'flood-' + map.id, { unit: 'm' })) : null,
-            asked ? choice({ effect: asked.required ? 'fail' : 'score' }, 'effect',
-              [['fail', t('flood_fail')], ['score', t('flood_score')]], null, {
-                'aria-label': t('flood_effect'),
-                onchange: (e) => { asked.required = e.target.value === 'fail'; changed(); } }) : null);
-        }),
+        ...(() => {
+          const line = (map) => {
+            const asked = d.flood_maps[map.id];
+            return el('div', { class: 'flood', 'data-field': 'flood.' + map.id },
+              el('label', { class: 'check label' }, el('input', { type: 'checkbox', checked: Boolean(asked), onchange: (e) => {
+                if (e.target.checked) d.flood_maps[map.id] = { min_distance_m: map.min_distance_m, required: true };
+                else delete d.flood_maps[map.id];
+                changed();
+                again();
+                redraw('weights');
+              } }), map.name),
+              asked ? el('div', { title: t('flood_distance') }, numberInput(asked, 'min_distance_m', 'flood-' + map.id, { unit: 'm', label: t('flood_distance') + ', ' + map.name })) : null,
+              asked ? choice({ effect: asked.required ? 'fail' : 'score' }, 'effect',
+                [['fail', t('flood_fail')], ['score', t('flood_score')]], null, {
+                  'aria-label': t('flood_effect') + ', ' + map.name,
+                  onchange: (e) => { asked.required = e.target.value === 'fail'; changed(); } }) : null);
+          };
+          const seen = maps.filter((m) => m.usual || d.flood_maps[m.id]);
+          const more = maps.filter((m) => !seen.includes(m));
+          return [seen.map(line), more.length ? el('details', { class: 'pick wide' },
+            el('summary', null, t('flood_more', { n: more.length })), more.map(line)) : null];
+        })(),
       ] : null,
     ]));
   },
@@ -705,7 +807,11 @@ const SECTIONS = {
         const lines = [];
         const write = () => {
           const split = points(d);
-          lines.forEach(([name, out]) => { out.textContent = t('points', { n: number(split[name] || 0, 1) }); });
+          lines.forEach(([name, out]) => {
+            out.textContent = t('points', { n: number(split[name] || 0, 1) });
+            const slider = out.parentNode && out.parentNode.querySelector('input');
+            if (slider) slider.setAttribute('aria-valuetext', out.textContent);
+          });
         };
         const rows = Object.keys(d.weights).map((name) => {
           const missing = missingFor(name);
@@ -756,8 +862,7 @@ function limit(place, key, i, options) {
 
 function redraw(...sections) {
   sections.forEach((name) => {
-    const node = $('s-' + name);
-    if (node) node.replaceWith(SECTIONS[name]());
+    if ($('s-' + name)) keepFocus(() => $('s-' + name), () => $('s-' + name).replaceWith(SECTIONS[name]()));
   });
 }
 
@@ -832,7 +937,7 @@ function names(object, key, used, update) {
       }),
       el('input', { type: 'text', list: listId, placeholder: t('add_name'), 'aria-label': t('add_name'),
         onkeydown: (e) => { if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); add(e.target.value); } },
-        onchange: (e) => add(e.target.value) })),
+        onchange: (e) => later(e.target, () => add(e.target.value)) })),
     free.length ? el('details', { class: 'pick' }, el('summary', null, t('pick_names')),
       el('div', null, free.map((n) => el('button', { type: 'button', onclick: (e) => {
         // Keeps the list open: the chip goes in and only this name leaves the list.
@@ -853,16 +958,17 @@ function names(object, key, used, update) {
 
 function markPoint(place, done) {
   const [south, west, north, east] = form.region.bbox;
-  const box = el('div', { id: 'pointmap' });
+  const box = el('div', { id: 'pointmap', role: 'region', 'aria-label': t('mark_map') });
   let point = given(place.lat) ? [place.lat, place.lon] : null;
   const use = button(t('use_point'), () => {
     [place.lat, place.lon] = point.map((v) => Math.round(v * 1e6) / 1e6);
     closeDialog();
     done();
   }, 'primary', { disabled: !point });
-  dialog(true, el('h2', null, t('mark_map_hint', { name: place.name || t('this_place') })), box,
+  dialog(true, el('h2', null, t('mark_map_hint', { name: place.name || t('this_place') })),
+    el('p', { class: 'hint' }, t('mark_map_keys')), box,
     el('div', { class: 'row' }, button(t('cancel'), closeDialog), use));
-  const map = L.map(box);
+  const map = L.map(box, still());
   tiles().addTo(map);
   let pin = null;
   const put = () => {
@@ -872,6 +978,13 @@ function markPoint(place, done) {
   };
   if (point) { map.setView(point, 15); put(); } else map.fitBounds([[south, west], [north, east]]);
   map.on('click', (e) => { point = [e.latlng.lat, e.latlng.lng]; put(); });
+  box.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || e.target !== box) return;
+    const at = map.getCenter();
+    point = [at.lat, at.lng];
+    put();
+    say(t('point_marked'));
+  });
   $('dialog').addEventListener('close', () => map.remove(), { once: true });
 }
 
@@ -879,15 +992,45 @@ function drawForm() {
   view = null;
   unread = new Map();
   $('main').replaceChildren(el('div', { class: 'criteria' },
-    el('nav', { 'aria-label': t('tab_form') }, ORDER.map((name) => el('button', { type: 'button',
-      onclick: () => $('s-' + name).scrollIntoView() }, t('s_' + name)))),
-    el('div', { class: 'sheet' }, ORDER.map((name) => SECTIONS[name]()), el('div', { class: 'savebar', id: 'savebar' }))));
+    el('nav', { 'aria-label': t('sections') }, ORDER.map((name) => el('button', { type: 'button', 'data-section': name,
+      onclick: () => goTo(name) }, t('s_' + name)))),
+    el('div', { class: 'sheet' },
+      el('div', { class: 'field jump' }, el('label', { for: 'jump' }, t('go_to')),
+        el('select', { id: 'jump', onchange: (e) => goTo(e.target.value) }, ORDER.map((name) => el('option', { value: name }, t('s_' + name))))),
+      ORDER.map((name) => SECTIONS[name]()), el('div', { class: 'savebar', id: 'savebar' }))));
   drawSave();
+  const sheet = document.querySelector('.sheet');
+  sheet.addEventListener('scroll', markSection, { passive: true });
+  markSection();
+}
+
+function goTo(name) {
+  $('s-' + name).scrollIntoView();
+  focusOn($('s-' + name).querySelector('h2'));
+}
+
+// Which section is on the screen, in the index at the side.
+function markSection() {
+  const sheet = document.querySelector('.sheet');
+  if (!sheet) return;
+  const top = sheet.getBoundingClientRect().top + 120;
+  const atEnd = sheet.scrollTop + sheet.clientHeight >= sheet.scrollHeight - 4;
+  const here = atEnd && sheet.scrollTop > 0 ? ORDER[ORDER.length - 1]
+    : ORDER.filter((name) => $('s-' + name).getBoundingClientRect().top <= top).pop() || ORDER[0];
+  document.querySelectorAll('[data-section]').forEach((b) => {
+    if (b.dataset.section === here) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current');
+  });
 }
 
 function drawSave() {
-  const bar = $('savebar');
-  if (!bar) return;
+  // The same buttons stay: replaced under the mouse, a click on them would be lost.
+  const now = String([form && form.id, dirty(), unread.size > 0, Boolean(running())]);
+  if (!$('savebar') || $('savebar').dataset.now === now) return;
+  $('savebar').dataset.now = now;
+  keepFocus(() => $('savebar'), () => drawSaveNow($('savebar')));
+}
+
+function drawSaveNow(bar) {
   if (!form.id) {
     bar.replaceChildren(
       button(t('save_search'), guard(() => save('search')), 'primary', { disabled: running() }),
@@ -895,7 +1038,7 @@ function drawSave() {
       button(t('cancel'), guard(async () => { form = null; if (search()) await showTab('results'); else startNew(); drawTop(); }), 'plain'));
     return;
   }
-  const clean = !dirty();
+  const clean = !dirty() && !unread.size;
   bar.replaceChildren(...[
     button(t('save_update'), guard(() => save('update')), 'primary', { disabled: clean || running() }),
     button(t('save'), guard(() => save(null)), '', { disabled: clean }),
@@ -909,8 +1052,9 @@ async function save(then) {
   if (unread.size) { // text the page could not read as a number
     unread.forEach((_, field) => {
       const input = $('f-' + field);
-      if (input) flag(input.closest('[data-field]'), t('err_number'));
+      if (input) flag(input.closest('[data-field]'), t('err_number'), input);
     });
+    toast(t('fix'), true);
     showFirst();
     return;
   }
@@ -954,7 +1098,9 @@ function showProblems(problems) {
 
 function showFirst() {
   const first = document.querySelector('.sheet .invalid');
-  if (first) first.scrollIntoView({ block: 'center' });
+  if (!first) return;
+  first.scrollIntoView({ block: 'center' });
+  focusOn(first.querySelector('[aria-invalid]'));
 }
 
 // --- results ----------------------------------------------------------------------------------
@@ -986,16 +1132,24 @@ function drawResults(filters) {
     limit: PAGE, selected: null, markers: new Map(), map: null, floods: new Map(),
   };
   const f = view.filters;
-  const box = el('div', { class: 'mapbox' }, el('div', { id: 'map' }), legend(), el('aside', { class: 'detail', id: 'detail', hidden: true }));
+  const box = el('div', { class: 'mapbox' }, el('div', { id: 'map', role: 'region', 'aria-label': t('map_label') }), legend());
   const again = () => { view.limit = PAGE; drawList(); };
   const small = (key, label, options) => el('div', { 'data-field': 'q-' + key },
     numberInput(f, key, 'q-' + key, { placeholder: label, then: again, ...options }));
   const text = el('input', { type: 'text', placeholder: t('filter_text'), 'aria-label': t('filter_text'), value: f.text,
     oninput: (e) => { f.text = e.target.value; again(); } });
-  $('main').replaceChildren(el('div', { class: 'results' },
+  cover(false);
+  // On a narrow screen the list and the map take turns.
+  const turns = el('div', { class: 'segment turns', role: 'group', 'aria-label': t('see') }, ['list', 'map'].map((name) =>
+    el('button', { type: 'button', 'aria-pressed': String(name === 'list'), onclick: (e) => {
+      document.querySelector('.results').dataset.see = name;
+      press(e.target);
+    } }, t('see_' + name))));
+  $('main').replaceChildren(el('div', { class: 'results', 'data-see': 'list' }, turns,
     el('div', { class: 'side' },
-      results.outdated ? el('div', { class: 'notice' }, t('outdated'),
-        button(t('run_update'), guard(() => run('update')), '', { disabled: running() })) : null,
+      el('h2', { class: 'heard' }, t('tab_results')),
+      results.outdated ? el('div', { class: 'notice small' }, t('outdated'),
+        button(t('run_update'), guard(() => run('update')), 'plain', { disabled: running() })) : null,
       el('div', { class: 'filters' },
         el('div', { class: 'segment', role: 'group', 'aria-label': t('show') }, [false, true].map((value) =>
           el('button', { type: 'button', 'aria-pressed': String(f.failing === value), onclick: guard(async (e) => {
@@ -1006,7 +1160,7 @@ function drawResults(filters) {
               failing = answer.properties;
             }
             f.failing = value;
-            e.target.parentNode.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b === e.target)));
+            press(e.target);
             f.neighborhood = '';
             fillNeighborhoods();
             select(null);
@@ -1019,16 +1173,25 @@ function drawResults(filters) {
             again, { 'aria-label': t('filter_bedrooms') })),
         el('div', { class: 'row small' }, ['parking', 'located'].map((key) => el('label', { class: 'check' },
           el('input', { type: 'checkbox', checked: f[key], onchange: (e) => { f[key] = e.target.checked; again(); } }), t('filter_' + key))),
-        el('span', { class: 'push' }),
         choice(f, 'sort', ['score', 'price', 'm2', 'discount', 'area'].map((k) => [k, t('sort_' + k)]), again,
-          { 'aria-label': t('sort'), style: 'width:auto' }))),
+          { 'aria-label': t('sort'), class: 'sort' }))),
       el('div', { class: 'list', id: 'list' }),
       footer()),
-    box));
+    box, el('aside', { class: 'detail', id: 'detail', 'aria-labelledby': 'detail-title', hidden: true })));
   fillNeighborhoods();
   drawMap();
   drawList(true);
 }
+
+const press = (chosen) => chosen.parentNode.querySelectorAll('button')
+  .forEach((b) => b.setAttribute('aria-pressed', String(b === chosen)));
+
+// The panel of a home takes the whole narrow screen: what is under it is out of reach.
+function cover(on) {
+  [$('top'), $('job'), document.querySelector('.side'), document.querySelector('.turns'), document.querySelector('.mapbox')]
+    .filter(Boolean).forEach((node) => { node.inert = Boolean(on && narrow.matches); });
+}
+narrow.addEventListener('change', () => cover(view && view.selected));
 
 function fillNeighborhoods() {
   const all = new Map();
@@ -1107,11 +1270,13 @@ function drawList(fit) {
   const f = view.filters;
   view.shown = list;
   const off = list.filter((p) => !located(p)).length;
-  const nodes = [el('div', { class: 'small muted', style: 'padding:8px 14px' },
-    button(t('files'), files, 'files'),
-    el('p', null, f.failing ? t('count_failing', { shown: number(list.length), failing: number(results.total - results.passing) })
-      : t('count', { shown: number(list.length), passing: number(results.passing) })),
-    off ? el('p', null, t('unlocated', { n: number(off) })) : null)];
+  const all = f.failing ? results.total - results.passing : results.passing;
+  const some = t('count_some', { shown: number(list.length), all: number(all) });
+  const count = list.length === all ? t('count_homes', { n: number(all) }) : some;
+  say(list.length === all ? t(f.failing ? 'count_all_failing' : 'count_all', { n: number(all) }) : some);
+  const nodes = [el('div', { class: 'sum small' },
+    el('p', null, el('strong', null, count), off ? el('span', { class: 'muted' }, t('unlocated', { n: number(off) })) : null),
+    button(t('files'), files))];
   if (!list.length) {
     const none = !shownSet().length && !f.failing;
     nodes.push(el('div', { class: 'blank', style: 'margin-top:40px' }, el('p', null, el('strong', null, t(none ? 'none_pass' : 'none_match'))),
@@ -1125,6 +1290,7 @@ function drawList(fit) {
       view.limit += PAGE;
       drawList();
       $('list').scrollTop = top;
+      focusOn(document.querySelectorAll('.home')[view.limit - PAGE]);
     })));
   }
   $('list').replaceChildren(...nodes);
@@ -1158,10 +1324,10 @@ function files() {
     results.outdated ? el('div', { class: 'box warn' }, t('files_outdated')) : null,
     el('div', { class: 'file' },
       el('div', null, el('h3', null, t('file_sheet')), el('p', { class: 'muted' }, t(results.has_sheet ? 'file_sheet_hint' : 'err_no_sheet'))),
-      button(t('download'), guard(() => download('sheet', '.xlsx')), 'primary', { disabled: !results.has_sheet })),
+      button(t('download'), guard(() => download('sheet', '.xlsx')), 'primary', { disabled: !results.has_sheet, 'aria-label': t('download') + ': ' + t('file_sheet') })),
     el('div', { class: 'file' },
       el('div', null, el('h3', null, t('file_map')), el('p', { class: 'muted' }, t('file_map_hint'))),
-      button(t('download'), guard(() => download('map', '-' + t('file_map_ending') + '.zip')), 'primary')),
+      button(t('download'), guard(() => download('map', '-' + t('file_map_ending') + '.zip')), 'primary', { 'aria-label': t('download') + ': ' + t('file_map') })),
     el('details', null, el('summary', null, t('map_steps')),
       el('ol', { class: 'steps-list' }, [1, 2, 3, 4, 5].map((n) => el('li', null, t('map_step_' + n, { tab: results.tab, menu: results.map_menu }))))),
     el('div', { class: 'row' },
@@ -1177,16 +1343,19 @@ const tiles = () => L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png'
 
 function legend() {
   const maps = results.flood_maps.filter((m) => m.drawable);
-  return el('div', { class: 'legend' },
-    el('h3', null, t('map_tiers')),
+  return el('details', { class: 'legend', open: true }, el('summary', null, t('legend')),
+    el('p', null, t('map_tiers')),
     el('div', { class: 'dots' }, results.tiers.map((name, i) => el('span', null,
       el('span', { class: 'dot', style: 'background:' + TIER_COLORS[Math.min(i, TIER_COLORS.length - 1)] }), name)),
     el('span', null, el('span', { class: 'dot', style: 'background:' + NO_TIER_COLOR }), t('no_tier')),
     el('span', null, el('span', { class: 'dot', style: 'background:' + FAIL_COLOR }), t('map_failing'))),
-    maps.length ? [el('h3', { title: t('map_flood_hint') }, t('map_flood')), maps.map((m, i) => el('label', { class: 'check' },
+    maps.length ? [el('p', { title: t('map_flood_hint') }, t('map_flood')), maps.map((m, i) => el('label', { class: 'check' },
       el('input', { type: 'checkbox', 'data-flood': m.id, onchange: guard((e) => toggleFlood(m.id, i, e.target.checked)) }),
       el('span', null, el('span', { class: 'dot', style: 'background:' + FLOOD_COLORS[i % FLOOD_COLORS.length] }), m.name)))] : null);
 }
+
+// No sliding or zooming motion for who asked the system for less of it.
+const still = () => (calm ? { zoomAnimation: false, fadeAnimation: false, markerZoomAnimation: false, inertia: false } : {});
 
 function drawMap() {
   const node = $('map');
@@ -1195,7 +1364,7 @@ function drawMap() {
     node.textContent = t('map_offline');
     return;
   }
-  const map = L.map(node, { preferCanvas: true });
+  const map = L.map(node, { preferCanvas: true, ...still() });
   view.map = map;
   tiles().addTo(map);
   map.createPane('flood').style.zIndex = 350; // under the homes
@@ -1207,7 +1376,7 @@ function drawMap() {
   results.places.forEach((p) => L.marker([p.lat, p.lon], {
     title: p.name, alt: p.name,
     icon: L.divIcon({ className: 'pin', html: '★', iconSize: [26, 26] }),
-  }).bindTooltip(document.createTextNode(p.name).textContent.replace(/[<>&]/g, '')).addTo(map));
+  }).bindTooltip(el('span', null, p.name)).addTo(map));
 }
 
 async function toggleFlood(id, i, on) {
@@ -1240,6 +1409,8 @@ function drawMarkers(list, fit) {
   [...points].reverse().forEach((p) => {
     const marker = L.circleMarker([p.lat, p.lon], look(p, view.selected === p.id));
     marker.on('click', () => select(p, false));
+    marker.bindTooltip(() => el('span', null, [p.tier || t('no_tier'), t('score') + ' ' + number(p.score, 1),
+      given(amount(p)) ? money(amount(p)) : t('ni')].join(' · ')));
     marker.addTo(view.homes);
     view.markers.set(p.id, marker);
   });
@@ -1254,8 +1425,14 @@ function select(p, move) {
   if (old && view.markers.has(before)) view.markers.get(before).setStyle(look(old, false)).setRadius(look(old, false).radius);
   document.querySelectorAll('.home').forEach((n) => n.setAttribute('aria-current', String(p !== null && n.dataset.id === p.id)));
   const panel = $('detail');
+  const had = !panel.hidden && panel.contains(document.activeElement);
   panel.hidden = !p;
-  if (!p) return;
+  cover(p);
+  const cardOf = (id) => [...document.querySelectorAll('.home')].find((n) => n.dataset.id === id);
+  if (!p) {
+    if (had) focusOn(cardOf(before));
+    return;
+  }
   const marker = view.markers.get(p.id);
   if (marker) {
     marker.setStyle(look(p, true)).setRadius(look(p, true).radius).bringToFront();
@@ -1267,11 +1444,12 @@ function select(p, move) {
     }
   }
   if (!move) {
-    const item = [...document.querySelectorAll('.home')].find((n) => n.dataset.id === p.id);
+    const item = cardOf(p.id);
     if (item) item.scrollIntoView({ block: 'nearest' });
   }
   panel.replaceChildren(...detail(p));
   panel.scrollTop = 0;
+  focusOn($('detail-title'));
 }
 
 function lines(pairs) {
@@ -1286,8 +1464,8 @@ function detail(p) {
   const twins = located(p) ? view.shown.filter((x) => x.id !== p.id && x.lat === p.lat && x.lon === p.lon) : [];
   const priced = given(amount(p));
   return [
-    el('header', null, el('h2', null, p.address || t('no_address')), button(t('close'), () => select(null), 'plain')),
-    el('p', { class: 'muted' }, joined([where(p), p.type ? typeName(p.type) : null, p.tier])),
+    el('header', null, el('h2', { id: 'detail-title' }, p.address || t('no_address')), button(t('close'), () => select(null), 'plain')),
+    el('p', { class: 'muted' }, joined([where(p), p.type ? typeName(p.type) : null, p.tier ? t('tier_name', { name: p.tier }) : null])),
     el('p', { class: 'big' }, priced ? money(amount(p)) : t('ni')),
     rent && priced ? el('p', { class: 'muted' }, t(given(p.total) ? 'per_month' : 'rent_only')) : null,
     el('p', null, joined([...facts(p), comparison(p)])),

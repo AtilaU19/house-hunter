@@ -303,6 +303,11 @@ stops the run.
 out and outlines may be off by about 12 m on the screen. The distances use the full
 map.
 
+**L72. The page was not tried with a real screen reader.** Names, states, focus and
+announcements were checked in the browser, by keyboard and with axe-core (no
+violation), not by listening to NVDA, VoiceOver or Orca.
+*Fix:* a session with one of them and a person who uses it.
+
 ## Leindecker (`src/househunter/collectors/leindecker.py`)
 
 **L47. Leindecker listings have no coordinates.** Neither the search cards nor

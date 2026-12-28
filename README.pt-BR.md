@@ -111,13 +111,13 @@ partes:
   é copiado para `config/backups/` antes de cada mudança.
 - **Imóveis**: os que passam, em lista e no mapa, com o motivo de cada nota, o que
   ainda falta confirmar, os mapas de enchente desenhados sobre a cidade e o link de
-  cada anúncio. Os reprovados também podem ser mostrados, cada um com o motivo. **Baixar
+  cada anúncio. Os que ficaram fora dos critérios também podem ser mostrados, cada um com o motivo. **Baixar
   arquivos** entrega a planilha (`.xlsx`) e
   [o mapa para instalar dentro dela](#o-mapa-dentro-da-planilha), com as instruções.
 
 **Buscar nos sites** roda todas as etapas e pode levar de alguns minutos a mais de
-uma hora, porque cada site é consultado uma página por vez, com pausa. **Refazer o
-resultado** só aplica os critérios aos anúncios já guardados. Uma rodada acontece por
+uma hora, porque cada site é consultado uma página por vez, com pausa. **Reaplicar
+critérios** só os aplica aos anúncios já guardados. Uma rodada acontece por
 vez, a página mostra o andamento e ela pode ser parada. Fechar o programa (Ctrl+C no
 terminal) também para a rodada.
 
@@ -127,6 +127,10 @@ então não o compartilhe. Os seus critérios e resultados ficam na sua pasta, a
 ser que você informe uma planilha do Google para também recebê-los. O fundo
 do mapa vem do OpenStreetMap, que por isso vê quais áreas você olha. `--port` escolhe
 a porta e `--no-browser` só mostra o endereço.
+
+Ela é feita para funcionar só com o teclado, com leitor de tela, em telas estreitas e com o alto
+contraste e a redução de movimento do sistema. A lista tem em texto todos os imóveis do
+mapa.
 
 ## Coletores
 

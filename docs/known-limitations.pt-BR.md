@@ -321,6 +321,11 @@ programa: fechá-lo a interrompe.
 2.500 m² ficam de fora e o contorno pode ter um erro de cerca de 12 m na tela. As
 distâncias usam o mapa completo.
 
+**L72. A página não foi testada com um leitor de tela real.** Nomes, estados, foco e
+anúncios foram conferidos no navegador, pelo teclado e com o axe-core (nenhuma
+violação), não ouvindo o NVDA, o VoiceOver ou o Orca.
+*Correção:* uma sessão com um deles e uma pessoa que o use.
+
 ## Leindecker (`src/househunter/collectors/leindecker.py`)
 
 **L47. Os anúncios da Leindecker não têm coordenadas.** Nem os cartões da busca
