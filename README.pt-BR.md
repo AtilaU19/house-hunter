@@ -95,13 +95,15 @@ estão ativos ou saíram do ar e as últimas rodadas de coleta.
 | Auxiliadora Predial | sim | sim | dados da página, com o JSON-LD do schema.org como alternativa | 22 resultados por página; todo tipo de moradia é lido e os tipos são filtrados depois; os contatos de agência e corretor da página nunca são lidos |
 | Leindecker | sim | sim | os cartões de anúncio das páginas de busca (elementos renderizados da página); o JSON-LD da página do anúncio | uma busca por tipo de imóvel; sem coordenadas: bairro e enchente ficam a confirmar |
 | Máffer Imóveis (plataforma Jetimob) | sim | não: o endereço de compra dele responde "não encontrado" | dados das páginas de busca e de anúncio; o sitemap | uma busca mostra no máximo 64 resultados, então os demais aluguéis vêm do sitemap e são completados pela etapa de leitura; outro site Jetimob é questão de poucas linhas no arquivo da região |
+| Foxter | não: só vende | sim | dados das páginas de busca e de anúncio | uma busca mostra os 24 primeiros resultados e o resto vem de um endereço que o `robots.txt` dela proíbe, então a busca é dividida por bairro, área e preço até cada parte caber; coordenadas só na página do anúncio |
 
 Quais outros sites foram conferidos, e por que cada um é coletado ou não, está
 em [docs/sources.pt-BR.md](docs/sources.pt-BR.md).
 
 Um site que não atende a modalidade da busca termina a rodada dele como parcial,
 com esse motivo, e os outros seguem. Com `neighborhoods.only_listed`, a Auxiliadora e a
-Leindecker são consultadas um bairro por vez, em vez da cidade inteira.
+Leindecker são consultadas um bairro por vez, em vez da cidade inteira, e a
+Foxter com os nomes de todos eles, dividida até onde for preciso.
 
 Um coletor lê os resultados de busca (preço, taxas, área, cômodos, endereço,
 coordenadas); a etapa de leitura lê a página de cada anúncio. Uma rodada só conta como completa quando leu tantos
@@ -250,8 +252,8 @@ conta como bloqueio.
 
 `house-hunter region "Canoas, RS"` grava `config/regions/canoas_rs.yaml` para
 qualquer cidade do Brasil, com dados públicos do IBGE: o retângulo do município
-e os bairros oficiais (Censo 2022). Depois pede uma página de aluguéis a cada
-site que tem coletor próprio e fica com os que mostram anúncios nessa cidade.
+e os bairros oficiais (Censo 2022). Depois pede uma página de imóveis para alugar
+(à venda, quando o site só vende) a cada site que tem coletor próprio e fica com os que mostram anúncios nessa cidade.
 Como o `init`, nunca sobrescreve um arquivo, e o `init` passa a oferecer a nova
 cidade.
 

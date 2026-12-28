@@ -24,7 +24,7 @@ arquivos.
 | Máffer Imóveis | Jetimob | busca de aluguel (`/alugar/...`) permitida; `/search/` proibido | sem página de termos | coletado (coletor da plataforma) |
 | Imobiliária Linck | Vista (Loft) | `/busca/` proibido; anúncios publicados num sitemap | só política de privacidade | planejado (veja abaixo); importação assistida enquanto isso |
 | Bridge Imóveis | Vista (Loft) | parâmetros `tipo=` e `bairro=` proibidos; caminhos de busca permitidos | só políticas de privacidade e cookies | planejado |
-| Foxter | própria (Next.js) | busca permitida, `/api` proibido, `Crawl-delay: 10` | os termos tratam de quem anuncia, não de quem visita | planejado, para compra (não faz aluguel) |
+| Foxter | própria (Next.js) | busca permitida, `/api` proibido, `Crawl-delay: 10` só para o BingBot (conferido de novo em 28/12/2026) | os termos tratam de quem anuncia, não de quem visita | coletado, para compra (não faz aluguel) |
 | Crédito Real | | recusou o acesso num projeto anterior | | só importação assistida |
 | ZAP, VivaReal, ImovelWeb, Wimoveis | | respondem HTTP 403 a scripts | | só importação assistida |
 | OLX | | | mesmo grupo de ZAP e VivaReal; termos não lidos | só importação assistida (até ler os termos) |

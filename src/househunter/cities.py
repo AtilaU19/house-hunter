@@ -35,14 +35,15 @@ def find_sources(
     new_client: Callable[[], PoliteClient],
     report: Callable[[str], None] = print,
 ) -> dict[str, dict[str, str]]:
-    """Source -> settings of each site that shows rentals in the city. ``new_client``
-    gives a client capped at REQUESTS_PER_SITE. A site that blocks or fails is
-    left out and reported, never tried again."""
+    """Source -> settings of each site that shows homes for rent in the city (for
+    sale, when that is all it does). ``new_client`` gives a client capped at
+    REQUESTS_PER_SITE. A site that blocks or fails is left out and reported,
+    never tried again."""
     found: dict[str, dict[str, str]] = {}
     for source, kind in COLLECTORS.items():
         settings = {"location": kind.city_location(slug(city), uf.lower())}
         search = Search(
-            mode="rent",
+            mode="rent" if "rent" in kind.modes else kind.modes[0],
             max_price=None,
             min_bedrooms=1,
             property_types=("apartment",),

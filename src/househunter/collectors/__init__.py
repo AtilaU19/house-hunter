@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from househunter.collectors.auxiliadora import AuxiliadoraCollector
 from househunter.collectors.base import Collector, CollectorError, CollectResult, Search
+from househunter.collectors.foxter import FoxterCollector
 from househunter.collectors.guarida import GuaridaCollector
 from househunter.collectors.jetimob import JetimobCollector
 from househunter.collectors.leindecker import LeindeckerCollector
@@ -17,6 +18,7 @@ COLLECTORS: dict[str, type] = {
     GuaridaCollector.name: GuaridaCollector,
     AuxiliadoraCollector.name: AuxiliadoraCollector,
     LeindeckerCollector.name: LeindeckerCollector,
+    FoxterCollector.name: FoxterCollector,
 }
 
 PLATFORMS: dict[str, type] = {

@@ -275,6 +275,7 @@ PROPERTY_TYPES = {
     "triplex": "apartment",
     "kitnet": "studio",
     "kitnet-jk": "studio",
+    "kitnet-jk-studio": "studio",
     "quitinete": "studio",
     "jk": "studio",
     "studio": "studio",
@@ -286,6 +287,7 @@ PROPERTY_TYPES = {
     "sobrado": "house",
     "casa-sobrado": "house",
     "casa-em-condominio": "house",
+    "casa-residencial": "house",
     "casa-de-condominio": "house",
 }
 

@@ -95,13 +95,15 @@ active or gone and the latest collection runs.
 | Auxiliadora Predial | yes | yes | page data, with the schema.org JSON-LD as fallback | 22 results per page; every kind of home is read and the types are filtered later; agency and agent contacts on the page are never read |
 | Leindecker | yes | yes | the listing cards of the search pages (rendered page elements); the listing page's JSON-LD | one search per property type; no coordinates: neighborhood and flood stay to confirm |
 | Máffer Imóveis (Jetimob platform) | yes | no: its purchase address answers "not found" | page data of the search and listing pages; the sitemap | a search shows at most 64 results, so the other rentals come from the sitemap and are filled in by the read step; any other Jetimob site is a few lines in the region file |
+| Foxter | no: it only sells | yes | page data of the search and listing pages | a search shows its first 24 results and the rest come from an address its `robots.txt` disallows, so the search is split by neighborhood, area and price until each part fits; coordinates only on the listing page |
 
 Which other sites were checked, and why each one is collected or not, is in
 [docs/sources.md](docs/sources.md).
 
 A site that does not support the mode of the search ends its run as partial,
 with that reason, and the others go on. With `neighborhoods.only_listed`, Auxiliadora and
-Leindecker are searched one neighborhood at a time instead of the whole city.
+Leindecker are searched one neighborhood at a time instead of the whole city,
+and Foxter with the names of all of them, split as far as needed.
 
 A collector reads the search results (price, fees, area, rooms, address,
 coordinates); the read step reads each listing page. A run counts as complete only when it read as many listings as
@@ -248,9 +250,9 @@ that answers it with 403 or 429 counts as a block.
 `house-hunter region "Canoas, RS"` writes `config/regions/canoas_rs.yaml` for
 any Brazilian city, from public data of IBGE, the national statistics office:
 the city's bounding box and its official neighborhoods (Census 2022). It then
-asks each site that has its own collector for one page of rentals and keeps the
-sites that show listings in that city. Like `init`, it never overwrites a file,
-and `init` then offers the new city.
+asks each site that has its own collector for one page of homes for rent (for
+sale, when the site only sells) and keeps the sites that show listings in that
+city. Like `init`, it never overwrites a file, and `init` then offers the new city.
 
 What the public data does not give is reported and stays off until you add it
 to the region file by hand, copying the matching section of

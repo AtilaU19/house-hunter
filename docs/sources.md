@@ -23,7 +23,7 @@ site yourself and save the pages you want; House Hunter only reads those files.
 | Máffer Imóveis | Jetimob | rent search (`/alugar/...`) allowed; `/search/` disallowed | no terms page | collected (platform collector) |
 | Imobiliária Linck | Vista (Loft) | `/busca/` disallowed; listings published in a sitemap | privacy policy only | planned (see below); assisted import meanwhile |
 | Bridge Imóveis | Vista (Loft) | `tipo=` and `bairro=` parameters disallowed; search paths allowed | privacy and cookie policies only | planned |
-| Foxter | own (Next.js) | search allowed, `/api` disallowed, `Crawl-delay: 10` | terms cover owners who publish, not visitors | planned, for buy searches (it does not rent) |
+| Foxter | own (Next.js) | search allowed, `/api` disallowed, `Crawl-delay: 10` for BingBot only (checked again on 2026-12-28) | terms cover owners who publish, not visitors | collected, for buy searches (it does not rent) |
 | Crédito Real | | refused access in an earlier project | | assisted import only |
 | ZAP, VivaReal, ImovelWeb, Wimoveis | | answer HTTP 403 to scripts | | assisted import only |
 | OLX | | | same group as ZAP and VivaReal; terms not read | assisted import only (until its terms are read) |

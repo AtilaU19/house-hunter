@@ -76,7 +76,7 @@ scoring:
 dedup:
   max_per_building: 2
 
-sources: [guarida, auxiliadora, leindecker, maffer]
+sources: [auxiliadora, leindecker, foxter]
 
 http:
   delay_seconds: 5

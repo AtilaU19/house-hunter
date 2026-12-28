@@ -280,6 +280,21 @@ reads them: a listing can show on two pages and another on none), so a run
 can read fewer listings than the total and stay partial. Searches limited to
 neighborhoods (`only_listed`) are shorter and suffer less from it.
 
+## Foxter (`src/househunter/collectors/foxter.py`)
+
+**L64. More than 24 homes alike in neighborhood, area and price are not all
+read.** The site shows 24 results per search and the rest come from an address
+`robots.txt` disallows, so the search is split by those three until nothing is
+left to split by. Homes above 1,000 m², where the site's area filter ends, may
+also be missed in a split search. The run is then recorded as partial, and
+nothing is marked as gone. A wide search takes hundreds of requests: when
+`http.max_requests_per_site` is lower than that, the run stops there, partial.
+
+**L65. The page has two map points.** They are hundreds of meters apart. The
+collector uses the one that matches another site's listings at the same street
+number: of 84 addresses compared on 2026-12-28, 81 were within 90 m (median 5 m)
+and 3 about 1 km apart. Which site is wrong in such a case is not detected.
+
 ## Jetimob platform (`src/househunter/collectors/jetimob.py`)
 
 **L50. A Jetimob search shows at most 64 results** (8 pages of 8), and its

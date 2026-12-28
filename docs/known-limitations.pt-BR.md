@@ -298,6 +298,21 @@ aparecer em duas páginas e outro em nenhuma), então uma rodada pode ler menos
 anúncios que o total e ficar parcial. Buscas limitadas a bairros (`only_listed`)
 são mais curtas e sofrem menos com isso.
 
+## Foxter (`src/househunter/collectors/foxter.py`)
+
+**L64. Mais de 24 imóveis iguais em bairro, área e preço não são todos lidos.**
+O site mostra 24 resultados por busca e o resto vem de um endereço que o
+`robots.txt` proíbe, então a busca é dividida por esses três até não haver mais
+como dividir. Imóveis acima de 1.000 m², onde o filtro de área do site termina,
+também podem faltar numa busca dividida. A rodada fica então como parcial, e
+nada é marcado como fora do ar. Uma busca ampla leva centenas de requisições:
+quando `http.max_requests_per_site` é menor que isso, a rodada para ali, parcial.
+
+**L65. A página tem dois pontos no mapa.** Ficam a centenas de metros um do
+outro. O coletor usa o que bate com os anúncios de outro site no mesmo número da
+rua: de 84 endereços comparados em 28/12/2026, 81 ficaram a até 90 m (mediana de
+5 m) e 3 a cerca de 1 km. Qual dos sites erra num caso desses não é detectado.
+
 ## Plataforma Jetimob (`src/househunter/collectors/jetimob.py`)
 
 **L50. Uma busca da Jetimob mostra no máximo 64 resultados** (8 páginas de 8),
