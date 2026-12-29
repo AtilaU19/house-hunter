@@ -308,7 +308,7 @@ announcements were checked in the browser, by keyboard and with axe-core (no
 violation), not by listening to NVDA, VoiceOver or Orca.
 *Fix:* a session with one of them and a person who uses it.
 
-## Installed program (`src/househunter/desktop.py`, `packaging/windows/`)
+## Installed program (`src/househunter/desktop.py`, `packaging/`)
 
 **L73. The installer has no digital signature.** Windows warns about it, and an
 antivirus may hold it back.
@@ -319,6 +319,10 @@ changes stops being read until the person installs a newer file.
 
 **L75. The Google Sheet still needs an environment variable** with the path of the
 service account key. In the installed program, the `.xlsx` file is the usual way.
+
+**L76. The Linux file needs a 64-bit Intel or AMD computer and glibc 2.35 or newer**
+(Ubuntu 22.04, Debian 12, Fedora 36 and later ones). It does not run on Alpine, nor on
+ARM.
 
 ## Leindecker (`src/househunter/collectors/leindecker.py`)
 

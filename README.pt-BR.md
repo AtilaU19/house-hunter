@@ -37,8 +37,8 @@ Todas as etapas seguem estas regras; cada commit é revisado contra elas.
 
 ## Começo rápido
 
-No Windows, o House Hunter também pode ser instalado como um programa, sem Python e sem
-terminal: veja [House Hunter no Windows](docs/windows.pt-BR.md).
+O House Hunter também pode ser usado como um programa, sem Python e sem terminal: veja
+[House Hunter no Windows](docs/windows.pt-BR.md) e [no Linux](docs/linux.pt-BR.md).
 
 A partir do código, requer Python 3.10 ou mais novo.
 

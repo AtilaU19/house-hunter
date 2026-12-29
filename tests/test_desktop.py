@@ -206,6 +206,7 @@ def started(home, loopback, monkeypatch):
 def test_the_program_opens_its_page_and_closes_with_the_window(started, home, monkeypatch):
     def window(program, _text):
         started["windows"].append(program)
+        program.show()
         assert desktop.main([]) == 0  # opened again meanwhile
         assert wait_for(lambda: len(started["pages"]) == 2)
 
@@ -233,6 +234,26 @@ def test_the_guide_names_the_buttons_as_they_are():
     names = [page["pt-BR"][k] for k in ("run_search", "save_search", "files", "other_city",
                                         "add_city", "continue")]  # fmt: skip
     names += [desktop.TEXT["pt-BR"][k] for k in ("show", "close")]
-    for guide in ("windows.md", "windows.pt-BR.md"):
+    for guide in ("windows.md", "windows.pt-BR.md", "linux.md", "linux.pt-BR.md"):
         text = " ".join((root / "docs" / guide).read_text(encoding="utf-8").split())
         assert [n for n in names if f"**{n}**" not in text] == []
+
+
+def test_without_a_screen_the_page_is_not_left_open(started, monkeypatch):
+    def no_screen(*_args, **_kwargs):
+        raise RuntimeError("no display")
+
+    monkeypatch.setattr(desktop, "show_window", no_screen)
+    assert desktop.main([]) == 1
+    assert "no display" in started["errors"][0] and not started["pages"]
+
+
+def test_a_menu_that_cannot_be_written_does_not_stop_the_start(started, tmp_path, monkeypatch):
+    def busy(*_args):
+        raise PermissionError("read-only")
+
+    monkeypatch.setenv("APPIMAGE", str(Path(__file__)))
+    monkeypatch.setattr(desktop.menu, "follow", busy)
+    monkeypatch.setattr(desktop, "show_window", lambda *_: started["windows"].append(1))
+    assert desktop.main([]) == 0
+    assert started["windows"] and not started["errors"]

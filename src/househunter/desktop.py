@@ -24,7 +24,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, TextIO
 
-from househunter import __version__
+from househunter import __version__, menu
 from househunter.app import HOST, OPEN_HEADER, App, Job, _server, own_command
 
 NAME = "House Hunter"
@@ -48,6 +48,9 @@ TEXT = {
         "sure": "Há uma busca em andamento. Parar a busca e fechar?",
         "failed": "O House Hunter não conseguiu abrir.",
         "details": "Detalhes em",
+        "menu": "Pôr no menu de aplicativos",
+        "in_menu": "Pronto: o House Hunter está no menu.",
+        "no_menu": "Não foi possível pôr no menu:",
         "silent": "O House Hunter já está aberto, mas não responde. Feche-o e abra de novo.",
     },
     "en": {
@@ -61,6 +64,9 @@ TEXT = {
         "sure": "A search is running. Stop it and close?",
         "failed": "House Hunter could not open.",
         "details": "Details in",
+        "menu": "Add to the applications menu",
+        "in_menu": "Done: House Hunter is in the menu.",
+        "no_menu": "Could not add it to the menu:",
         "silent": "House Hunter is already open but does not answer. Close it and open it again.",
     },
 }
@@ -229,24 +235,60 @@ def _sharp() -> None:
             pass
 
 
-def show_window(program: Program, text: dict[str, str]) -> None:
-    """Returns when the person closes it."""
+def _packed(name: str) -> Path:
+    """A file that comes with the installed program."""
+    return Path(getattr(sys, "_MEIPASS", Path(__file__).parents[2] / "packaging")) / name
+
+
+def _look(root: Any) -> str:
+    """The style of the window; returns the family of its letters. Windows has a good one
+    of its own; elsewhere the colors are the ones of the page (templates/app.css)."""
+    from tkinter import font, ttk
+
+    if os.name == "nt":
+        root.iconbitmap(default=str(_packed("house-hunter.ico")))
+        return "Segoe UI"
+    style = ttk.Style(root)
+    style.theme_use("clam")
+    root.configure(background="#ffffff")
+    style.configure(".", background="#ffffff", foreground="#16231d")
+    style.configure("TButton", background="#ffffff", bordercolor="#728579", padding=(14, 7),
+                    lightcolor="#ffffff", darkcolor="#ffffff", focuscolor="#16231d")  # fmt: skip
+    style.map(
+        "TButton",
+        background=[("active", "#f4f7f5"), ("disabled", "#ffffff")],
+        foreground=[("disabled", "#4f5f57")],
+    )
+    style.configure("Main.TButton", background="#0f6b4c", foreground="#ffffff",
+                    bordercolor="#0f6b4c", lightcolor="#0f6b4c", darkcolor="#0f6b4c",
+                    focuscolor="#ffffff")  # fmt: skip
+    style.map("Main.TButton", background=[("active", "#0a5039")])
+    return font.nametofont("TkDefaultFont").actual("family")
+
+
+def show_window(program: Program, text: dict[str, str], *, only_for: int | None = None) -> None:
+    """Opens the page too, once there is a window to close it with. Returns when the
+    person closes it, or after ``only_for`` milliseconds."""
     import tkinter as tk
     from tkinter import messagebox, ttk
 
-    root = tk.Tk()
+    root = tk.Tk(className=menu.WINDOW_CLASS)
     root.title(NAME)
     root.resizable(False, False)
-    icon = Path(getattr(sys, "_MEIPASS", "")) / "house-hunter.ico"
-    if os.name == "nt" and icon.is_file():
-        root.iconbitmap(default=str(icon))
+    family = _look(root)
+    icon = tk.PhotoImage(file=str(_packed("house-hunter.png")))
+    if os.name != "nt":
+        root.iconphoto(True, icon)
     box = ttk.Frame(root, padding=24)
     box.grid()
-    ttk.Label(box, text=text["open"], font=("Segoe UI", 13, "bold")).grid(sticky="w")
-    ttk.Label(box, text=text["where"], font=("Segoe UI", 10)).grid(sticky="w", pady=(4, 12))
-    status = ttk.Label(box, text=text["idle"], font=("Segoe UI", 10))
+    ttk.Label(box, text=text["open"], font=(family, 13, "bold")).grid(sticky="w")
+    ttk.Label(box, text=text["where"], font=(family, 10)).grid(sticky="w", pady=(4, 12))
+    status = ttk.Label(box, text=text["idle"], font=(family, 10))
     status.grid(sticky="w", pady=(0, 16))
-    show = ttk.Button(box, text=text["show"], command=program.show, default="active")
+    main_style = "TButton" if os.name == "nt" else "Main.TButton"
+    show = ttk.Button(
+        box, text=text["show"], command=program.show, default="active", style=main_style
+    )
     show.grid(sticky="ew", ipady=4)
 
     def leave() -> None:
@@ -254,6 +296,19 @@ def show_window(program: Program, text: dict[str, str]) -> None:
             root.destroy()
 
     ttk.Button(box, text=text["close"], command=leave).grid(sticky="ew", ipady=4, pady=(8, 0))
+    file = menu.appimage()
+    if file is not None and not menu.in_menu():
+
+        def add_to_menu() -> None:
+            try:
+                menu.add(file, _packed("house-hunter.png"))
+            except OSError as exc:
+                messagebox.showerror(NAME, f"{text['no_menu']}\n\n{exc}", parent=root)
+            else:
+                button.configure(text=text["in_menu"], state="disabled")
+
+        button = ttk.Button(box, text=text["menu"], command=add_to_menu)
+        button.grid(sticky="ew", ipady=4, pady=(8, 0))
     root.protocol("WM_DELETE_WINDOW", leave)
     root.bind("<Return>", lambda _: program.show())
     show.focus_set()
@@ -263,7 +318,19 @@ def show_window(program: Program, text: dict[str, str]) -> None:
         root.after(1000, watch)
 
     watch()
+    if only_for is not None:
+        root.after(only_for, root.destroy)
+    program.show()
     root.mainloop()
+
+
+def _free_environment() -> None:
+    """The browser must not load the libraries packed for this program."""
+    if getattr(sys, "frozen", False) and os.name != "nt":
+        before = os.environ.pop("LD_LIBRARY_PATH_ORIG", None)
+        os.environ.pop("LD_LIBRARY_PATH", None)
+        if before:
+            os.environ["LD_LIBRARY_PATH"] = before
 
 
 def _tell_installer() -> None:
@@ -272,6 +339,12 @@ def _tell_installer() -> None:
 
         # Never closed: it lasts as long as the program.
         ctypes.windll.kernel32.CreateMutexW(None, False, MUTEX)
+
+
+def _nowhere_to_print() -> bool:
+    if sys.stderr is None:  # a Windows program without a console
+        return True
+    return bool(getattr(sys, "frozen", False)) and not sys.stderr.isatty()
 
 
 def _log(path: Path) -> TextIO:
@@ -319,6 +392,10 @@ def check(report: Path) -> int:
                 job = Job("search", None, [*own_command(), "-c", "config/não há.yaml", "status"])
                 job.wait(60)
                 results["job"] = {"code": job.code, "lines": list(job.lines)}
+                results["window"] = "not tried: no screen"
+                if os.name == "nt" or os.environ.get("DISPLAY"):
+                    show_window(program, TEXT["pt-BR"], only_for=1500)
+                    results["window"] = "ok"
                 results["certificates"] = len(ssl.create_default_context().get_ca_certs())
             finally:
                 program.close()
@@ -354,33 +431,38 @@ def main(argv: list[str] | None = None) -> int:
         return check(Path(argv[1]).absolute())
     text = TEXT["pt-BR"]
     folder = person_folder().absolute()
-    _sharp()
+    program = turn = None
     try:
+        _sharp()
+        _free_environment()
         folder.mkdir(parents=True, exist_ok=True)
-        try:
-            turn = first_or_shown(folder)
-        except TimeoutError:
-            tell(text["silent"])
-            return 1
+        turn = first_or_shown(folder)
         if turn is None:
             return 0
-        if sys.stderr is None:  # a program with a window has nowhere to print
+        if _nowhere_to_print():
             sys.stdout = sys.stderr = _log(folder / LOG_FILE)
         _tell_installer()
         prepare(folder, shipped_regions())
+        if file := menu.appimage():
+            try:
+                menu.follow(file, _packed("house-hunter.png"))
+            except (OSError, ValueError) as exc:  # the menu is not worth a program that fails
+                print(f"menu entry: {exc}", file=sys.stderr)
         program = Program(folder, show=webbrowser.open)
+        show_window(program, text)
+    except TimeoutError:
+        tell(text["silent"])
+        return 1
     except Exception as exc:  # noqa: BLE001 - without a terminal, a window has to say it
         if sys.stderr is not None:
             traceback.print_exc()
         log = folder / LOG_FILE
-        tell(
-            f"{text['failed']}\n\n{exc}" + (f"\n\n{text['details']} {log}" if log.exists() else "")
-        )
+        more = f"\n\n{text['details']} {log}" if log.exists() else ""
+        tell(f"{text['failed']}\n\n{exc}{more}")
         return 1
-    try:
-        program.show()
-        show_window(program, text)
     finally:
-        program.close()
-        turn.close()
+        if program is not None:
+            program.close()
+        if turn is not None:
+            turn.close()
     return 0

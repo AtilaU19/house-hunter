@@ -1,6 +1,7 @@
 """Writes the licenses of what goes inside the installer: licenses.py FILE."""
 
 import sys
+import sysconfig
 from importlib.metadata import distribution, distributions
 from pathlib import Path
 
@@ -8,7 +9,10 @@ TOOLS = {"pip", "pillow", "setuptools", "wheel", "altgraph", "pefile", "packagin
          "pyinstaller-hooks-contrib", "pywin32-ctypes", "house-hunter"}  # fmt: skip
 
 parts = [f"Python {sys.version.split()[0]}\n\n"]
-parts.append((Path(sys.base_prefix) / "LICENSE.txt").read_text(encoding="utf-8", errors="replace"))
+# Beside the program on Windows, in the library elsewhere.
+places = [Path(sys.base_prefix), Path(sysconfig.get_path("stdlib"))]
+own = next(p / "LICENSE.txt" for p in places if (p / "LICENSE.txt").is_file())
+parts.append(own.read_text(encoding="utf-8", errors="replace"))
 for name in sorted({d.metadata["Name"].lower() for d in distributions()} - TOOLS):
     found = distribution(name)
     texts = [

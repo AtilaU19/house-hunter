@@ -1,0 +1,79 @@
+name: linux
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  appimage:
+    # The oldest system it runs on: a program made here needs glibc 2.35 or newer.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy libtk8.6 xvfb xdotool
+          python -m pip install ".[sheets]" -r packaging/requirements.txt
+      - name: Pack
+        run: |
+          pyinstaller --noconfirm packaging/house-hunter.spec
+          python packaging/licenses.py dist/third-party-licenses.txt
+          packaging/linux/make.sh
+          ls -lh dist/*.AppImage
+          sha256sum dist/*.AppImage
+      - name: Use it
+        run: |
+          xvfb-run -a dist/House-Hunter-x86_64.AppImage --check dist/check.json || { cat dist/check.json; exit 1; }
+          cat dist/check.json
+          xvfb-run -a -s "-screen 0 800x600x24" python packaging/linux/try_appimage.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: check
+          path: |
+            dist/shots
+            dist/check.json
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: House-Hunter-x86_64.AppImage
+          path: dist/House-Hunter-x86_64.AppImage
+          retention-days: 30
+
+  distributions:
+    needs: appimage
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: ubuntu:24.04
+            install: apt-get update -q && apt-get install -qy xvfb xauth fonts-dejavu-core
+          - image: debian:12
+            install: apt-get update -q && apt-get install -qy xvfb xauth fonts-dejavu-core
+          - image: fedora:latest
+            install: dnf install -qy xorg-x11-server-Xvfb xorg-x11-xauth dejavu-sans-fonts
+          - image: opensuse/tumbleweed
+            install: zypper -qn install xvfb-run dejavu-fonts
+          - image: archlinux:latest
+            install: pacman -Syu --noconfirm --quiet xorg-server-xvfb ttf-dejavu
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: House-Hunter-x86_64.AppImage
+      - name: Open its window on ${{ matrix.image }}
+        run: |
+          chmod +x House-Hunter-x86_64.AppImage
+          docker run --rm -v "$PWD:/w" -w /w -e APPIMAGE_EXTRACT_AND_RUN=1 ${{ matrix.image }} sh -c '
+            { ${{ matrix.install }}; } > /tmp/install.log 2>&1 || { tail -20 /tmp/install.log; exit 1; }
+            xvfb-run -a ./House-Hunter-x86_64.AppImage --check /w/check.json; code=$?
+            cat /w/check.json; exit $code'

@@ -326,7 +326,7 @@ anúncios foram conferidos no navegador, pelo teclado e com o axe-core (nenhuma
 violação), não ouvindo o NVDA, o VoiceOver ou o Orca.
 *Correção:* uma sessão com um deles e uma pessoa que o use.
 
-## Programa instalado (`src/househunter/desktop.py`, `packaging/windows/`)
+## Programa instalado (`src/househunter/desktop.py`, `packaging/`)
 
 **L73. O instalador não tem assinatura digital.** O Windows avisa disso, e um antivírus
 pode retê-lo.
@@ -337,6 +337,10 @@ lido até a pessoa instalar um arquivo mais novo.
 
 **L75. A planilha do Google ainda precisa de uma variável de ambiente** com o caminho da
 chave da conta de serviço. No programa instalado, o caminho normal é o arquivo `.xlsx`.
+
+**L76. O arquivo do Linux precisa de um computador Intel ou AMD de 64 bits e da glibc 2.35
+ou mais nova** (Ubuntu 22.04, Debian 12, Fedora 36 e os seguintes). Não roda no Alpine nem
+em ARM.
 
 ## Leindecker (`src/househunter/collectors/leindecker.py`)
 
