@@ -3,10 +3,10 @@
 'use strict';
 
 const KEY = new URLSearchParams(location.search).get('key') || '';
-const TIER_COLORS = ['#0f7b56', '#2563ab', '#7c4fc0', '#a8560b', '#4b5a53'];
+const TIER_COLORS = ['#00422b', '#633199', '#866a00', '#287e82', '#6d6cbb'];
 const FAIL_COLOR = '#b3262b';
-const NO_TIER_COLOR = '#54625b';
-const FLOOD_COLORS = ['#1597c9', '#5b6fd6', '#0c8f8f', '#8a63c7'];
+const NO_TIER_COLOR = '#5a5e5b';
+const FLOOD_COLORS = ['#2a4ee5', '#dd6786', '#0a6e78', '#6a2c91'];
 const PAGE = 60;
 const CEILING = { rent: 'max_monthly_total', buy: 'max_price' };
 
@@ -1348,10 +1348,10 @@ function legend() {
     el('div', { class: 'dots' }, results.tiers.map((name, i) => el('span', null,
       el('span', { class: 'dot', style: 'background:' + TIER_COLORS[Math.min(i, TIER_COLORS.length - 1)] }), name)),
     el('span', null, el('span', { class: 'dot', style: 'background:' + NO_TIER_COLOR }), t('no_tier')),
-    el('span', null, el('span', { class: 'dot', style: 'background:' + FAIL_COLOR }), t('map_failing'))),
+    el('span', null, el('span', { class: 'dot hollow', style: 'border-color:' + FAIL_COLOR }), t('map_failing'))),
     maps.length ? [el('p', { title: t('map_flood_hint') }, t('map_flood')), maps.map((m, i) => el('label', { class: 'check' },
       el('input', { type: 'checkbox', 'data-flood': m.id, onchange: guard((e) => toggleFlood(m.id, i, e.target.checked)) }),
-      el('span', null, el('span', { class: 'dot', style: 'background:' + FLOOD_COLORS[i % FLOOD_COLORS.length] }), m.name)))] : null);
+      el('span', null, el('span', { class: 'dot area', style: 'background:' + FLOOD_COLORS[i % FLOOD_COLORS.length] }), m.name)))] : null);
 }
 
 // No sliding or zooming motion for who asked the system for less of it.
@@ -1396,9 +1396,19 @@ async function toggleFlood(id, i, on) {
   if (view === mine && box && box.checked) mine.floods.get(id).addTo(mine.map);
 }
 
-const look = (p, on) => ({
-  radius: on ? 11 : p.passes ? 7 : 5, color: on ? '#16231d' : '#fff', weight: on ? 3 : 1.2, fillColor: color(p), fillOpacity: 0.95,
-});
+// What fails is a ring, not a dot: for some people its red looks like the color of a tier.
+const look = (p) => (p.passes
+  ? { radius: 7, color: '#fff', weight: 1.2, fillColor: color(p), fillOpacity: 0.95 }
+  : { radius: 5, color: color(p), weight: 2.5, fillColor: '#fff', fillOpacity: 1 });
+
+// The selected home grows and gets a dark ring apart from its color; what fails stays a ring.
+function highlight(p) {
+  const marker = view.markers.get(p.id);
+  if (!marker) return;
+  view.halo = L.circleMarker(marker.getLatLng(), { radius: 14, stroke: false, fillColor: '#16231d', fillOpacity: 1, interactive: false })
+    .addTo(view.homes);
+  marker.setStyle(p.passes ? { color: '#fff', weight: 2.5, fillOpacity: 1 } : { weight: 4.5 }).setRadius(p.passes ? 10 : 8).bringToFront();
+}
 
 function drawMarkers(list, fit) {
   if (!view.map) return;
@@ -1407,13 +1417,15 @@ function drawMarkers(list, fit) {
   const points = list.filter(located);
   // The best ones last, on top.
   [...points].reverse().forEach((p) => {
-    const marker = L.circleMarker([p.lat, p.lon], look(p, view.selected === p.id));
+    const marker = L.circleMarker([p.lat, p.lon], look(p));
     marker.on('click', () => select(p, false));
     marker.bindTooltip(() => el('span', null, [p.tier || t('no_tier'), t('score') + ' ' + number(p.score, 1),
       given(amount(p)) ? money(amount(p)) : t('ni')].join(' · ')));
     marker.addTo(view.homes);
     view.markers.set(p.id, marker);
   });
+  const chosen = points.find((p) => p.id === view.selected);
+  if (chosen) highlight(chosen);
   const all = points.map((p) => [p.lat, p.lon]);
   if (fit && all.length) view.map.fitBounds(all, { padding: [30, 30], maxZoom: 15 });
 }
@@ -1422,7 +1434,8 @@ function select(p, move) {
   const before = view.selected;
   view.selected = p ? p.id : null;
   const old = before && shownSet().find((x) => x.id === before);
-  if (old && view.markers.has(before)) view.markers.get(before).setStyle(look(old, false)).setRadius(look(old, false).radius);
+  if (view.halo) view.homes.removeLayer(view.halo);
+  if (old && view.markers.has(before)) view.markers.get(before).setStyle(look(old)).setRadius(look(old).radius);
   document.querySelectorAll('.home').forEach((n) => n.setAttribute('aria-current', String(p !== null && n.dataset.id === p.id)));
   const panel = $('detail');
   const had = !panel.hidden && panel.contains(document.activeElement);
@@ -1435,7 +1448,7 @@ function select(p, move) {
   }
   const marker = view.markers.get(p.id);
   if (marker) {
-    marker.setStyle(look(p, true)).setRadius(look(p, true).radius).bringToFront();
+    highlight(p);
     if (move) {
       const zoom = Math.max(view.map.getZoom(), 15);
       const wide = panel.offsetWidth < view.map.getSize().x * 0.8;

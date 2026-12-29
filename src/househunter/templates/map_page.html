@@ -23,8 +23,8 @@
   .popup dl { margin: 4px 0; display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; }
   .popup dt { color: #666; }
   .popup dd { margin: 0; }
-  .popup .warn { color: #8a5300; }
-  .popup .fail { color: #a11; }
+  .popup .warn { color: #7b4a00; }
+  .popup .fail { color: #a3262a; }
   .popup .notes { border-top: 1px solid #eee; margin-top: 6px; padding-top: 4px; }
 </style>
 </head>
@@ -41,7 +41,9 @@
 </div>
 <script>
 'use strict';
-var TIER_COLORS = ['#1b7f3b', '#2b6cb0', '#6b7280', '#8b5cf6', '#b45309'];
+var TIER_COLORS = ['#00422b', '#633199', '#866a00', '#287e82', '#6d6cbb'];
+var FAIL_COLOR = '#b3262b';
+var NO_TIER_COLOR = '#5a5e5b';
 var map = L.map('map');
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
   maxZoom: 19,
@@ -115,10 +117,11 @@ function draw() {
   shown.forEach(function (item) {
     var passes = passing(item, t);
     var tierIndex = tiers.indexOf(item.tier);
-    var color = !passes ? '#b91c1c'
-      : tierIndex < 0 ? '#9ca3af' : TIER_COLORS[tierIndex % TIER_COLORS.length];
+    var color = !passes ? FAIL_COLOR
+      : tierIndex < 0 ? NO_TIER_COLOR : TIER_COLORS[Math.min(tierIndex, TIER_COLORS.length - 1)];
     var marker = L.circleMarker([item.lat, item.lon], {
-      radius: passes ? 8 : 5, color: color, fillColor: color, fillOpacity: 0.8, weight: 1
+      radius: passes ? 7 : 5, color: passes ? '#fff' : color, weight: passes ? 1.2 : 2.5,
+      fillColor: passes ? color : '#fff', fillOpacity: 0.95
     }).bindPopup(popup(item, t));
     marker.addTo(layer);
     var li = el('li');

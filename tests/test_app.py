@@ -397,6 +397,7 @@ def test_colors_have_the_contrast_of_wcag_aa():
     style = (TEMPLATES / "app.css").read_text(encoding="utf-8")
     script = (TEMPLATES / "app.js").read_text(encoding="utf-8")
     color = dict(re.findall(r"--([a-z-]+): (#[0-9a-f]{6});", style))
+    assert not re.search(r"--([a-z-]+): var\(--\1\)", style)
     text = [
         (x, y) for x in ("ink", "muted", "accent", "warn", "bad") for y in ("surface", "ground")
     ]
@@ -410,6 +411,19 @@ def test_colors_have_the_contrast_of_wcag_aa():
     marks = re.findall(r"#[0-9a-f]{6}", re.search(r"TIER_COLORS = \[(.*?)\]", script)[1])
     marks += re.findall(r"(?:FAIL|NO_TIER)_COLOR = '(#[0-9a-f]{6})'", script)
     assert len(marks) == 7 and [m for m in marks if _contrast(m, "#ffffff") < 4.5] == []
+    assert "opacity" not in re.search(r"\.home \.mark small \{(.*?)\}", style)[1]
+    # The better the tier, the darker its color: the order shows without telling the hues apart.
+    lights = [_light(m) for m in marks[:5]]
+    assert lights == sorted(lights)
+
+
+def test_the_map_of_the_spreadsheet_has_the_colors_of_the_page():
+    page, sheet = (
+        (TEMPLATES / name).read_text(encoding="utf-8") for name in ("app.js", "map_page.html")
+    )
+    for name in ("TIER_COLORS", "FAIL_COLOR", "NO_TIER_COLOR"):
+        value = rf"(?:const|var) {name} = (.*?);"
+        assert re.search(value, page)[1] == re.search(value, sheet)[1]
 
 
 def test_the_page_never_writes_html_from_data():
