@@ -16,9 +16,10 @@ import pytest
 from test_layers import _gpkg_blob, _make_gpkg, _ring, _wkb_polygon
 from test_shapefile import LAT0, LON0, _projected_neighborhoods, _zip
 
+from househunter import places
 from househunter.config import FloodMap, load_config
 from househunter.http import PoliteClient, RawResponse
-from househunter.layers import LayerError, LayerIndex
+from househunter.layers import LayerError, LayerIndex, list_layers
 from househunter.models import Listing
 from househunter.places import (
     display_name,
@@ -160,6 +161,43 @@ def test_flood_distances_and_unknown_without_coordinates(tmp_path):
         assert near["simulation_5_3m"] > near["observed_2024"]
         assert store.flood("guarida:2")["observed_2024"] == 0.0
         assert store.flood("guarida:3") == {}  # unknown, not "far"
+
+
+def test_the_flood_file_keeps_the_maps_of_the_region_and_drops_the_rest(tmp_path):
+    cfg = replace(config(tmp_path), flood_maps={"simulation_5_3m": FloodMap(150)})
+    target = flood_file(cfg)
+    target.parent.mkdir(parents=True)
+    square = _gpkg_blob(4326, _wkb_polygon([_ring(LON0 + 0.05, LAT0, 0.01)]))
+    used = ["analise_ada_inundacao_20240506", "poa_inundacao_2024_530cm"]
+    _make_gpkg(target, {name: (4326, [("a", square)]) for name in (*used, "abrigos")})
+    said = []
+    with StateStore(tmp_path / "s.sqlite") as store:
+        seed(store, listing("1", LAT0, LON0 + 0.045))
+        run_flood(cfg, client=no_network(), store=store, report=said.append)
+        # The map that this search did not choose stays for another one.
+        assert list_layers(target) == used
+        assert "kept only the flood maps" in said[0]
+        said.clear()
+        outcome = run_flood(cfg, client=no_network(), store=store, report=said.append)
+        assert outcome.known == 1 and len(said) == 1
+
+
+def test_a_flood_file_that_cannot_be_made_smaller_is_used_whole(tmp_path, monkeypatch):
+    cfg = config(tmp_path)
+    target = flood_file(cfg)
+    target.parent.mkdir(parents=True)
+    flood_gpkg(target)
+
+    def full_disk(*args):
+        raise OSError("no space left")
+
+    monkeypatch.setattr(places, "keep_layers", full_disk)
+    said = []
+    with StateStore(tmp_path / "s.sqlite") as store:
+        seed(store, listing("1", LAT0 + 0.005, LON0 + 0.055))
+        run_flood(cfg, client=no_network(), store=store, report=said.append)
+        assert store.flood("guarida:1")["observed_2024"] == 0.0
+    assert "stays whole: no space left" in said[0]
 
 
 def test_only_the_chosen_flood_maps_are_measured(tmp_path):
@@ -364,6 +402,8 @@ def test_locate_and_flood_measure_only_what_changed(tmp_path, monkeypatch):
         run(both)
         # The region names another table for the same map: only that map is measured.
         tables = dict(cfg.region.flood_dataset["layers"])
+        # The old table stays in use, so the file stays as it is.
+        tables["flood_2015"] = tables["observed_2024"]
         tables["observed_2024"] = tables["simulation_5_3m"]
         dataset = {**cfg.region.flood_dataset, "layers": tables}
         other = replace(both, region=replace(cfg.region, flood_dataset=dataset))

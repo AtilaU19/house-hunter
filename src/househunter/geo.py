@@ -12,8 +12,10 @@ from __future__ import annotations
 
 import math
 import struct
+from collections.abc import Iterable, Iterator
 
 Point = tuple[float, float]
+Edge = tuple[Point, Point]
 Ring = list[Point]
 Polygon = list[Ring]
 MultiPolygon = list[Polygon]
@@ -41,7 +43,7 @@ def meters_per_degree(lat: float) -> tuple[float, float]:
 
 
 # Tolerance, in degrees, for "exactly on an edge" (about 0.1 micrometer).
-_EDGE_EPS = 1e-12
+EDGE_EPS = 1e-12
 
 _KIND_BY_BASE = {
     1: "Point",
@@ -253,21 +255,26 @@ def _on_segment(px: float, py: float, ax: float, ay: float, bx: float, by: float
     if length == 0.0:
         return px == ax and py == ay
     # Perpendicular distance from the point to the segment's line, in degrees.
-    if abs(dx * (py - ay) - dy * (px - ax)) > _EDGE_EPS * length:
+    if abs(dx * (py - ay) - dy * (px - ax)) > EDGE_EPS * length:
         return False
     return (
-        min(ax, bx) - _EDGE_EPS <= px <= max(ax, bx) + _EDGE_EPS
-        and min(ay, by) - _EDGE_EPS <= py <= max(ay, by) + _EDGE_EPS
+        min(ax, bx) - EDGE_EPS <= px <= max(ax, bx) + EDGE_EPS
+        and min(ay, by) - EDGE_EPS <= py <= max(ay, by) + EDGE_EPS
     )
 
 
-def _place_in_ring(px: float, py: float, ring: Ring) -> tuple[bool, bool]:
-    """(on an edge, inside by the even-odd rule). The ring closes itself if it is
-    not closed. An edge entirely above or below the point can neither hold it nor
-    be crossed by the ray, so it is skipped first: most edges of a large ring are."""
-    low, high = py - _EDGE_EPS, py + _EDGE_EPS
+def ring_edges(ring: Ring) -> Iterator[Edge]:
+    """Every edge of a ring, which closes itself if it is not closed."""
+    return zip(ring, ring[1:] + ring[:1], strict=True)
+
+
+def place_among_edges(px: float, py: float, edges: Iterable[Edge]) -> tuple[bool, bool]:
+    """(on an edge, inside by the even-odd rule) for the edges of one ring. An edge
+    entirely above or below the point can neither hold it nor be crossed by the ray:
+    it is skipped here, and may as well be left out by the caller."""
+    low, high = py - EDGE_EPS, py + EDGE_EPS
     inside = False
-    for (ax, ay), (bx, by) in zip(ring, ring[1:] + ring[:1], strict=True):
+    for (ax, ay), (bx, by) in edges:
         if (ay > high and by > high) or (ay < low and by < low):
             continue
         if _on_segment(px, py, ax, ay, bx, by):
@@ -280,7 +287,7 @@ def _place_in_ring(px: float, py: float, ring: Ring) -> tuple[bool, bool]:
 def _polygon_contains(px: float, py: float, polygon: Polygon) -> bool:
     if not polygon or not polygon[0]:
         return False
-    places = [_place_in_ring(px, py, ring) for ring in polygon]
+    places = [place_among_edges(px, py, ring_edges(ring)) for ring in polygon]
     if any(on_edge for on_edge, _ in places):
         return True
     return places[0][1] and not any(inside for _, inside in places[1:])
@@ -312,7 +319,8 @@ def distance_to_multipolygon_m(lat: float, lon: float, mp: MultiPolygon) -> floa
     Uses a local projection centered on the point with the ellipsoid's scales
     at that latitude, and the distance to each ring edge in that plane (well
     under 0.1 % off for distances of a few kilometers). Returns inf for an
-    empty geometry.
+    empty geometry. ``layers.LayerIndex`` gives the same answer for a whole layer
+    without going through every edge.
     """
     if point_in_multipolygon(lat, lon, mp):
         return 0.0

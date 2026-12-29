@@ -18,14 +18,23 @@ import unicodedata
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 from househunter.config import Config
 from househunter.http import PoliteClient, client_from_config
-from househunter.layers import Feature, LayerError, LayerIndex, list_layers, read_layer
+from househunter.layers import (
+    Feature,
+    LayerError,
+    LayerIndex,
+    keep_layers,
+    list_layers,
+    read_layer,
+)
 from househunter.read import current
 from househunter.shapefile import group_by_name, read_shapefile_zip
 from househunter.state import StateStore
+
+T = TypeVar("T")
 
 # Flood distances are measured up to this far; beyond it they are recorded as
 # None ("farther than this"), which no threshold needs to tell apart. A listing
@@ -85,25 +94,23 @@ def ensure(
     url: str,
     client: PoliteClient,
     report: Callable[[str], None],
-    check: Callable[[Path], object],
-) -> Path:
-    """The layer file, downloaded once. A new download that ``check`` cannot
-    read is deleted, so a bad file never stays; an existing file that cannot
-    be read says how to get a fresh copy."""
+    read: Callable[[Path], T],
+) -> T:
+    """What ``read`` takes from the layer file, downloaded once. A new download that
+    it cannot read is deleted, so a bad file never stays; an existing file that
+    cannot be read says how to get a fresh copy."""
     if not path.exists():
         report(f"downloading {url} (once) into {path} ...")
         client.download(url, path)
         try:
-            check(path)
+            return read(path)
         except (LayerError, OSError) as exc:
             path.unlink(missing_ok=True)
             raise LayerError(f"the downloaded file is not a usable layer: {exc}") from exc
-        return path
     try:
-        check(path)
+        return read(path)
     except (LayerError, OSError) as exc:
         raise LayerError(f"{exc} (delete {path} to download it again)") from exc
-    return path
 
 
 def read_neighborhoods(path: Path, layer: Mapping[str, Any]) -> list[Feature]:
@@ -119,11 +126,11 @@ def read_neighborhoods(path: Path, layer: Mapping[str, Any]) -> list[Feature]:
     ]
 
 
-def load_neighborhoods(cfg: Config, path: Path) -> tuple[LayerIndex, dict[str, str]]:
+def index_neighborhoods(
+    features: list[Feature], name_field: str
+) -> tuple[LayerIndex, dict[str, str]]:
     """The neighborhood index and, for each official name, its display name."""
-    field = str(cfg.region.neighborhoods["name_field"])
-    features = read_neighborhoods(path, cfg.region.neighborhoods)
-    joined = group_by_name(features, field)
+    joined = group_by_name(features, name_field)
     named = [
         Feature({"name": name}, feature.polygons, feature.box) for name, feature in joined.items()
     ]
@@ -168,14 +175,15 @@ def run_locate(
 ) -> LocateOutcome:
     if cfg.region.neighborhoods:
         client = client or client_from_config(cfg)
-        path = ensure(
-            neighborhoods_file(cfg),
+        path = neighborhoods_file(cfg)
+        features = ensure(
+            path,
             str(cfg.region.neighborhoods["url"]),
             client,
             report,
             lambda p: read_neighborhoods(p, cfg.region.neighborhoods),
         )
-        index, shown = load_neighborhoods(cfg, path)
+        index, shown = index_neighborhoods(features, str(cfg.region.neighborhoods["name_field"]))
         if not shown:
             raise LayerError(f"{path} has no named neighborhood polygons")
     else:
@@ -192,6 +200,7 @@ def run_locate(
     own_store = store is None
     store = store or StateStore(cfg.data_dir / "state.sqlite")
     located = without = outside = 0
+    new: list[tuple[str, float | None, float | None, str | None, str]] = []
     try:
         listings = store.active()
         for listing in listings:
@@ -204,10 +213,13 @@ def run_locate(
             else:
                 inside = index.containing(here.lat, here.lon) if placed else []
                 neighborhood = shown[str(inside[0].attributes["name"])] if inside else None
-                store.save_location(listing.key, here.lat, here.lon, neighborhood, basis=basis)
+                new.append((listing.key, here.lat, here.lon, neighborhood, basis))
             without += not placed
             located += neighborhood is not None
             outside += placed and neighborhood is None
+        with store.together():
+            for key, lat, lon, neighborhood, basis in new:
+                store.save_location(key, lat, lon, neighborhood, basis=basis)
         outcome = LocateOutcome(len(listings), located, without, outside, unknown)
         report(outcome.message())
         return outcome
@@ -231,6 +243,21 @@ class FloodOutcome:
         )
 
 
+def _keep_only(path: Path, tables: list[str], report: Callable[[str], None]) -> None:
+    """Drop from the flood file the layers the region does not use. The whole file
+    serves too, so a failure is only told."""
+    before = path.stat().st_size
+    try:
+        if keep_layers(path, tables):
+            after = path.stat().st_size
+            report(
+                f"{path.name}: kept only the flood maps of the region "
+                f"({before / 1e6:.0f} MB to {after / 1e6:.0f} MB)"
+            )
+    except (LayerError, OSError) as exc:
+        report(f"{path.name} stays whole: {exc}")
+
+
 def run_flood(
     cfg: Config,
     *,
@@ -247,12 +274,16 @@ def run_flood(
     # Only the maps the search chose: another choice needs this step again.
     tables = {k: str(v) for k, v in dict(dataset["layers"]).items() if k in cfg.flood_maps}
 
+    path = flood_file(cfg)
+
     def check(p: Path) -> None:
         missing = set(tables.values()) - set(list_layers(p))
         if missing:
             raise LayerError(f"{p} has no layer {', '.join(sorted(missing))}")
 
-    path = ensure(flood_file(cfg), str(dataset["download_url"]), client, report, check)
+    ensure(path, str(dataset["download_url"]), client, report, check)
+    # Every map of the region stays, so that choosing another needs no new download.
+    _keep_only(path, [str(v) for v in dict(dataset["layers"]).values()], report)
     indexes: dict[str, LayerIndex] = {}
 
     def index_of(layer: str) -> LayerIndex:
@@ -267,13 +298,14 @@ def run_flood(
     own_store = store is None
     store = store or StateStore(cfg.data_dir / "state.sqlite")
     measured = without = known = 0
+    new: list[tuple[str, dict[str, float | None], dict[str, str]]] = []
     try:
         listings = store.active()
         for listing in listings:
             here = current(listing, store.details(listing.key), cfg.region.bbox)
             if here.lat is None or here.lon is None:
                 without += 1
-                store.save_flood(listing.key, {})  # no row: unknown, to confirm
+                new.append((listing.key, {}, {}))  # no row: unknown, to confirm
                 continue
             measured += 1
             bases = {
@@ -289,7 +321,10 @@ def run_flood(
                 layer: index_of(layer).nearest_distance_m(here.lat, here.lon, MAX_FLOOD_DISTANCE_M)
                 for layer in missing
             }
-            store.save_flood(listing.key, {**stored, **distances}, bases)
+            new.append((listing.key, {**stored, **distances}, bases))
+        with store.together():
+            for key, distances, bases in new:
+                store.save_flood(key, distances, bases)
         outcome = FloodOutcome(len(listings), measured, without, known)
         report(outcome.message())
         return outcome

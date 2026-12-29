@@ -180,10 +180,14 @@ as unknown.
 "farther than 20 km". The layers are estimates (see the README).
 
 **L34. Layers are downloaded once and never refreshed.** The flood GeoPackage
-is about 220 MB. To refresh a layer, delete its file in the layers folder. A
-connection that drops is resumed within the same run (if the server names no
-version of the file, only its size is compared); a run that ends before
-the file is complete starts it again.
+is a download of about 220 MB; the flood step then keeps only the maps that the
+region file names (about 28 MB for Porto Alegre), and their distances are
+measured again once. To refresh a layer, or to use a map added to the region file
+later, delete its file in the layers folder. Two region files that use the same
+publication need different `flood_dataset.file` names, or each one drops the maps
+of the other. A connection that drops is resumed within the same run (if the
+server names no version of the file, only its size is compared); a run that ends
+before the file is complete starts it again.
 
 **L35. No elevation.** The roadmap's elevation item was not done; the flood
 layers already encode the terrain for the scenarios offered.
@@ -194,7 +198,7 @@ floods. The publisher does not say whether they take walls, gates and pumps into
 account, nor how far off they may be. Its glossary describes some of them with
 another level than their name; the names were confirmed by the areas, each one
 containing the area of the level below (941 listings compared on 2026-12-28).
-Measuring takes about a minute per map for 4,000 listings.
+Measuring takes a few seconds per map for 4,000 listings.
 
 **L63. A generated region is a starting point.** Its neighborhoods are the ones
 IBGE recorded in the 2022 Census, which can differ from the city's current law.

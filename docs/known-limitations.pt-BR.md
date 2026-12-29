@@ -193,10 +193,15 @@ com endereços diferentes.
 registrado como "mais de 20 km". As camadas são estimativas (veja o README).
 
 **L34. As camadas são baixadas uma vez e nunca atualizadas.** O GeoPackage da
-enchente tem cerca de 220 MB. Para atualizar uma camada, apague o arquivo dela
-na pasta de camadas. Uma conexão que cai é retomada na mesma execução (se o
-servidor não informa a versão do arquivo, só o tamanho é comparado); uma
-execução que termina antes de o arquivo estar completo o recomeça.
+enchente é um download de cerca de 220 MB; a etapa da enchente guarda depois só os
+mapas que o arquivo da região cita (cerca de 28 MB em Porto Alegre), e as
+distâncias são medidas de novo uma vez. Para atualizar uma camada, ou para usar um
+mapa acrescentado depois ao arquivo da região, apague o arquivo dela na pasta de
+camadas. Dois arquivos de região que usam a mesma publicação precisam de nomes
+diferentes em `flood_dataset.file`, senão cada um descarta os mapas do outro. Uma
+conexão que cai é retomada na mesma execução (se o servidor não informa a versão do
+arquivo, só o tamanho é comparado); uma execução que termina antes de o arquivo
+estar completo o recomeça.
 
 **L35. Sem altitude.** O item de altitude do roteiro não foi feito; as camadas
 de enchente já embutem o terreno nos cenários oferecidos.
@@ -206,8 +211,8 @@ mapas de Porto Alegre são simulações hidrostáticas da UFRGS/IPH, até os das
 passadas. A fonte não diz se eles consideram muro, comportas e bombas, nem quanto
 podem errar. O glossário dela descreve alguns com outro nível que não o do nome;
 os nomes foram confirmados pelas áreas, cada uma contendo a do nível abaixo (941
-anúncios comparados em 28/12/2026). Medir leva cerca de um minuto por mapa para
-4.000 anúncios.
+anúncios comparados em 28/12/2026). Medir leva alguns segundos por mapa para 4.000
+anúncios.
 
 **L63. Uma região gerada é um ponto de partida.** Os bairros são os que o IBGE
 registrou no Censo 2022, que podem diferir da lei atual da cidade. Os sites são

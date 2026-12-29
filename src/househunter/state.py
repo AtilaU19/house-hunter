@@ -269,6 +269,7 @@ class StateStore:
     def __init__(self, path: str | Path, *, now: Callable[[], datetime] = utc_now):
         self.path = Path(path)
         self._now = now
+        self._together = False
         try:
             if str(path) != ":memory:":
                 self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -299,8 +300,27 @@ class StateStore:
 
     @contextmanager
     def _tx(self) -> Iterator[sqlite3.Connection]:
+        if self._together:
+            yield self._db
+            return
         with self._db:
             yield self._db
+
+    @contextmanager
+    def together(self) -> Iterator[None]:
+        """Write everything saved inside at once: all of it or, on an error, nothing.
+        Each write by itself waits for the disk, which thousands of them turn into
+        seconds. Keep it short: nobody else can write meanwhile. One inside another is
+        part of the outer one."""
+        if self._together:
+            yield
+            return
+        with self._db:
+            self._together = True
+            try:
+                yield
+            finally:
+                self._together = False
 
     def _stamp(self) -> str:
         moment = self._now()

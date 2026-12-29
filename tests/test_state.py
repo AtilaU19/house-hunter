@@ -306,6 +306,28 @@ def test_another_point_clears_the_flood_distances_of_the_old_one(seen):
     assert seen.flood("example:1") == {}
 
 
+def test_what_is_saved_together_is_all_kept_or_all_dropped(seen):
+    with pytest.raises(RuntimeError), seen.together():
+        seen.save_location("example:1", -30.03, -51.22, "Centro")
+        seen.save_flood("example:1", {"observed": 400.0})
+        raise RuntimeError
+    assert seen.location("example:1") is None and seen.flood("example:1") == {}
+    with pytest.raises(RuntimeError), seen.together():
+        with seen.together():
+            seen.save_location("example:1", -30.03, -51.22, "Centro")
+        seen.save_flood("example:1", {"observed": 400.0})
+        raise RuntimeError
+    assert seen.location("example:1") is None and seen.flood("example:1") == {}
+    with seen.together():
+        seen.save_location("example:1", -30.03, -51.22, "Centro")
+        seen.save_flood("example:1", {"observed": 400.0})
+    # Another connection sees them, and later writes are on their own again.
+    seen.save_flood("example:1", {"observed": 300.0})
+    with StateStore(seen.path) as other:
+        assert other.location("example:1")["neighborhood"] == "Centro"
+        assert other.flood("example:1") == {"observed": 300.0}
+
+
 def test_only_distances_with_the_same_basis_are_reused(seen):
     seen.save_flood("example:1", {"observed": 400.0})  # as saved before schema 8
     assert seen.flood_from("example:1", {"observed": ""}) == {}

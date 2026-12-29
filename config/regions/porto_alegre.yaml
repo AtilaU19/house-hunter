@@ -83,7 +83,8 @@ flood_dataset:
   name: UFRGS/IPH flood mapping, version 1.4
   url: https://zenodo.org/records/14617475
   license: CC BY 4.0
-  # A GeoPackage of about 220 MB, downloaded once into data_dir/layers.
+  # A GeoPackage of about 220 MB, downloaded once into data_dir/layers, where only the
+  # layers named below are kept (about 28 MB).
   download_url: https://zenodo.org/api/records/14617475/files/cheias_rhguaiba_2024_db_v14.gpkg/content
   file: cheias_rhguaiba_2024_db_v14.gpkg
   layers:

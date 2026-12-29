@@ -1,14 +1,24 @@
 from __future__ import annotations
 
+import math
 import random
 import sqlite3
 import struct
 import time
+from contextlib import closing
 
 import pytest
 
-from househunter.geo import distance_to_multipolygon_m, point_in_multipolygon
-from househunter.layers import Feature, LayerError, LayerIndex, list_layers, read_layer
+from househunter import layers
+from househunter.geo import bbox, distance_to_multipolygon_m, point_in_multipolygon
+from househunter.layers import (
+    Feature,
+    LayerError,
+    LayerIndex,
+    keep_layers,
+    list_layers,
+    read_layer,
+)
 from househunter.project import to_utm
 
 # Invented coordinates near lat -30.03, lon -51.20. Rings are (lon, lat).
@@ -390,3 +400,68 @@ def test_features_covering_the_extent_are_kept_out_of_the_grid():
             f.attributes["i"] for f in features if point_in_multipolygon(lat, lon, f.polygons)
         ]
         assert [f.attributes["i"] for f in index.containing(lat, lon)] == inside
+
+
+def _blob_feature(rng, lat, lon, size, vertices):
+    """An uneven outline around a point with a hole of the same kind, both unclosed."""
+
+    def ring(scale):
+        turns = [2 * math.pi * k / vertices for k in range(vertices)]
+        far = [scale * rng.uniform(0.6, 1.0) for _ in turns]
+        return [
+            (lon + d * math.cos(a), lat + d * math.sin(a)) for d, a in zip(far, turns, strict=True)
+        ]
+
+    polygons = [[ring(size), ring(size * 0.4)]]
+    return Feature({}, polygons, bbox(polygons))
+
+
+def test_the_index_answers_as_every_edge_does():
+    # Outlines of many vertices with holes, some of them overlapping, and points in,
+    # between, on a vertex and far out of the layer.
+    rng = random.Random(41)
+    features = [
+        _blob_feature(rng, LAT0 + rng.uniform(-0.1, 0.1), LON0 + rng.uniform(-0.1, 0.1), size, n)
+        for size, n in [(0.05, 700), (0.03, 200), (0.004, 40), (0.0005, 5)] * 4
+    ]
+    index = LayerIndex(features)
+    points = [(LAT0 + rng.uniform(-0.2, 0.2), LON0 + rng.uniform(-0.2, 0.2)) for _ in range(250)]
+    points += [(y, x) for f in features for x, y in f.polygons[0][1][:3]]
+    points += [(LAT0 + 3.0, LON0), (LAT0 - 1.0, LON0 - 2.0)]
+    zeros = 0
+    for lat, lon in points:
+        holding = [f for f in features if point_in_multipolygon(lat, lon, f.polygons)]
+        assert index.containing(lat, lon) == holding
+        brute = min(distance_to_multipolygon_m(lat, lon, f.polygons) for f in features)
+        assert index.nearest_distance_m(lat, lon) == pytest.approx(brute, abs=1e-6)
+        zeros += brute == 0.0
+    assert 50 < zeros < len(points) - 50
+
+
+def test_keep_layers_leaves_a_geopackage_with_only_those(gpkg):
+    before = {name: read_layer(gpkg, name, ("name",)) for name in ("utm", "wgs")}
+    # A table that the file never had is not invented.
+    assert keep_layers(gpkg, ["wgs", "utm", "absent"])
+    assert list_layers(gpkg) == ["utm", "wgs"]
+    assert {name: read_layer(gpkg, name, ("name",)) for name in before} == before
+    with closing(sqlite3.connect(gpkg)) as conn:
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        assert not tables & {"misto", "notas"}
+        assert conn.execute("SELECT COUNT(*) FROM gpkg_contents").fetchone() == (2,)
+    done = gpkg.read_bytes()
+    assert not keep_layers(gpkg, ["wgs", "utm"])
+    assert gpkg.read_bytes() == done
+
+
+def test_keep_layers_leaves_the_file_alone_when_it_cannot_finish(gpkg, monkeypatch):
+    before = gpkg.read_bytes()
+    assert not keep_layers(gpkg, ["absent"])  # never an empty file
+
+    def in_use(*args):
+        raise PermissionError("open in another program")
+
+    monkeypatch.setattr(layers.os, "replace", in_use)
+    with pytest.raises(OSError, match="another program"):
+        keep_layers(gpkg, ["wgs"])
+    assert gpkg.read_bytes() == before
+    assert [p.name for p in gpkg.parent.iterdir()] == [gpkg.name]
