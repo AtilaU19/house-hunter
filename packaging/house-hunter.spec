@@ -1,11 +1,15 @@
 # pyinstaller packaging/house-hunter.spec
 # One folder with two programs: the window and the commands it runs. For the system it
 # runs on: Windows (windows/) or Linux (linux/).
+import sys
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_data_files
 
 here = Path(SPECPATH)
+sys.path.insert(0, str(here))
+from smaller import smaller  # noqa: E402
+
 root = here.parent
 common = {
     "pathex": [str(root / "src")],
@@ -19,10 +23,12 @@ data = collect_data_files("househunter") + [
     (str(here / "house-hunter.png"), "."),
     (str(root / "LICENSE"), "."),
 ]
-window = Analysis([str(here / "open.py")], datas=data, **common)
+window = Analysis([str(here / "open.py")], datas=data, excludes=["tkinter"], **common)
 command = Analysis(
-    [str(here / "command.py")], datas=data, excludes=["tkinter"], **common
+    [str(here / "command.py")], datas=data, excludes=["tkinter", "PySide6"], **common
 )
+smaller(window)
+smaller(command)
 icon = str(here / "house-hunter.ico")
 programs = [
     EXE(

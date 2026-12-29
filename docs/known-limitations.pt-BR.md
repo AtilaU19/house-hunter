@@ -326,7 +326,7 @@ anúncios foram conferidos no navegador, pelo teclado e com o axe-core (nenhuma
 violação), não ouvindo o NVDA, o VoiceOver ou o Orca.
 *Correção:* uma sessão com um deles e uma pessoa que o use.
 
-## Programa instalado (`src/househunter/desktop.py`, `packaging/`)
+## Programa instalado (`src/househunter/desktop.py`, `window.py`, `packaging/`)
 
 **L73. O instalador não tem assinatura digital.** O Windows avisa disso, e um antivírus
 pode retê-lo.
@@ -341,6 +341,11 @@ chave da conta de serviço. No programa instalado, o caminho normal é o arquivo
 **L76. O arquivo do Linux precisa de um computador Intel ou AMD de 64 bits e da glibc 2.35
 ou mais nova** (Ubuntu 22.04, Debian 12, Fedora 36 e os seguintes). Não roda no Alpine nem
 em ARM.
+
+**L77. A janela leva um navegador dentro, que só é corrigido com uma versão nova do
+programa.** Ele abre apenas a página do House Hunter e as imagens do mapa; os outros sites
+abrem no navegador da pessoa. No Linux que não deixa um programa isolar as suas partes,
+como o Ubuntu 24.04, ele roda sem esse isolamento.
 
 ## Leindecker (`src/househunter/collectors/leindecker.py`)
 

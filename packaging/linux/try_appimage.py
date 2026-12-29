@@ -1,6 +1,6 @@
 """Uses dist/House-Hunter-x86_64.AppImage as a person would, on a screen of its own
-(xvfb-run) and in a home of its own: opens it, opens it twice, adds it to the menu and
-closes it. Needs xdotool and pillow."""
+(xvfb-run) and in a home of its own: opens it, follows a link, saves a file, adds it to
+the menu, opens it twice and closes it. Needs openbox, xdotool, pillow and websocket-client."""
 
 import http.client
 import os
@@ -12,6 +12,9 @@ from pathlib import Path
 
 from PIL import ImageGrab
 
+sys.path.insert(0, str(Path(__file__).parents[1]))
+import page  # noqa: E402
+
 FILE = Path("dist/House-Hunter-x86_64.AppImage").absolute()
 SHOTS = Path("dist/shots").absolute()
 HOME = Path(tempfile.mkdtemp())
@@ -22,7 +25,7 @@ browser = HOME / "browser"
 browser.write_text(f'#!/bin/sh\necho "$1 [$LD_LIBRARY_PATH]" >> "{opened}"\n')
 browser.chmod(0o755)
 env = {k: v for k, v in os.environ.items() if not k.startswith("XDG_")}
-env |= {"HOME": str(HOME), "BROWSER": str(browser), "LD_LIBRARY_PATH": "/before"}
+env |= {"HOME": str(HOME), "BROWSER": str(browser), "LD_LIBRARY_PATH": "/before"} | page.OPEN
 
 
 def until(what, test, seconds=40):
@@ -54,16 +57,16 @@ def tool(*words):
 
 def window():
     found = tool("search", "--onlyvisible", "--name", "^House Hunter$").split()
-    if not found:
-        return None
-    lines = tool("getwindowgeometry", "--shell", found[-1]).split()
-    return {k: int(v) for k, v in (line.split("=") for line in lines)}
+    return found[-1] if found else None
 
 
-def click_from_bottom(pixels):
-    at = window()
-    x, y = at["X"] + at["WIDTH"] // 2, at["Y"] + at["HEIGHT"] - pixels
-    tool("mousemove", str(x), str(y), "click", "1")
+def click_from_corner(right, bottom):
+    shown = window()
+    lines = tool("getwindowgeometry", "--shell", shown).split()
+    size = dict(line.split("=") for line in lines)
+    x, y = int(size["WIDTH"]) - right, int(size["HEIGHT"]) - bottom
+    # In the window: the place on the screen that it gives counts the title twice.
+    tool("mousemove", "--window", shown, str(x), str(y), "click", "1")
 
 
 def picture(name):
@@ -71,28 +74,40 @@ def picture(name):
     ImageGrab.grab(xdisplay=os.environ["DISPLAY"]).save(SHOTS / f"{name}.png")
 
 
+subprocess.Popen(["openbox"], stderr=subprocess.DEVNULL)  # it gives the windows the keyboard
 first = subprocess.Popen([FILE], env=env, stderr=subprocess.DEVNULL)
 until("the page answers", answers)
 until("the window shows", window)
-until("the browser was opened", opened.exists)
-page = opened.read_text()
-if "http://127.0.0.1:" not in page or not page.strip().endswith("[/before]"):
-    sys.exit(f"FAIL  the browser got the libraries of the program: {page.split('[')[-1]}")
+until("the page is drawn in the window", lambda: page.run(page.DRAWN))
 time.sleep(1)
 picture("window")
-if subprocess.run([FILE], env=env, stderr=subprocess.DEVNULL, timeout=40).returncode:
-    sys.exit("FAIL  opening it twice")
-until("opening it twice shows the first one", lambda: opened.read_text().count("http") == 2)
+if opened.exists():
+    sys.exit("FAIL  it opened a browser")
 
 entry = HOME / ".local/share/applications/house-hunter.desktop"
-click_from_bottom(45)
+click_from_corner(420, 23)
 until("added to the menu", entry.exists)
 if f'Exec="{FILE}"' not in entry.read_text():
     sys.exit(f"FAIL  {entry.read_text()}")
-time.sleep(0.5)
-picture("menu")
 
-click_from_bottom(95)
+page.run(page.LINK)
+until("a link opens the browser", opened.exists)
+if opened.read_text() != "https://a.example/ [/before]\n":
+    sys.exit(f"FAIL  the browser got the libraries of the program: {opened.read_text()}")
+page.run(page.FILE)
+saved = HOME / "Downloads/house-hunter-test.xlsx"
+until("a file is saved", saved.exists)
+time.sleep(0.5)
+picture("saved")
+
+again = {k: v for k, v in env.items() if k not in page.OPEN}
+if subprocess.run([FILE], env=again, stderr=subprocess.DEVNULL, timeout=40).returncode:
+    sys.exit("FAIL  opening it twice")
+print("ok    opening it twice shows the first one")
+if len(tool("search", "--onlyvisible", "--name", "^House Hunter$").split()) != 1:
+    sys.exit("FAIL  there are two windows")
+
+tool("key", "ctrl+q")
 until("closed", lambda: first.poll() is not None)
 if first.returncode or answers():
     sys.exit(f"FAIL  closing it: {first.returncode}")

@@ -35,7 +35,8 @@ Every step follows these rules; each commit is reviewed against them.
 
 ## Quick start
 
-House Hunter can also be used as a program, with no Python and no terminal: see
+House Hunter can also be used as a program with a window of its own, with no Python and no
+terminal: see
 [House Hunter on Windows](docs/windows.md) and [on Linux](docs/linux.md).
 
 From the code, it requires Python 3.10 or newer.

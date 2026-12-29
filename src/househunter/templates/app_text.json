@@ -320,7 +320,7 @@
     "err_not_found": "Não encontrado.",
     "err_request": "A página enviou algo que o programa não entendeu. Recarregue.",
     "err_host": "Endereço recusado.",
-    "err_key": "Este endereço não vale mais. Abra a página de novo pela janela do House Hunter ou pelo endereço que apareceu no terminal.",
+    "err_key": "Este endereço não vale mais. Abra o House Hunter de novo ou use o endereço que apareceu no terminal.",
     "err_offline": "O programa não está respondendo. O House Hunter ainda está aberto? Se não, abra-o de novo."
   },
   "en": {
@@ -644,7 +644,7 @@
     "err_not_found": "Not found.",
     "err_request": "The page sent something the program did not understand. Reload it.",
     "err_host": "Address refused.",
-    "err_key": "This address is no longer valid. Open the page again from the House Hunter window or by the address shown in the terminal.",
+    "err_key": "This address is no longer valid. Open House Hunter again or use the address shown in the terminal.",
     "err_offline": "The program is not answering. Is House Hunter still open? If not, open it again."
   }
 }

@@ -16,8 +16,7 @@ is in Portuguese.
 
 ## Use
 
-Open **House Hunter** from the Start menu. A small window appears and, in your
-browser, the page of the program.
+Open **House Hunter** from the Start menu. The program opens in a window of its own.
 
 1. Choose **Aluguel** (rent) or **Compra** (purchase) and the city, and click
    **Continuar**. Porto Alegre comes ready. For another one, choose **Outra cidade**
@@ -31,8 +30,13 @@ browser, the page of the program.
 
 On another day, **Buscar nos sites** updates the list and says how many listings are new.
 
-Keep the small window open while you use the program. If you close the page by accident,
-click **Abrir a página** (open the page). To leave, click **Fechar o House Hunter**.
+After a download, a message at the bottom of the window says where the file is, with the
+buttons **Abrir** (open) and **Mostrar a pasta** (show the folder). The listings open in
+your usual browser. Ctrl with + or − makes everything in the window bigger or smaller,
+and Ctrl with 0 goes back to normal.
+
+To leave, close the window. The program asks first if a search is running or if there are
+criteria not saved.
 
 ## Your data
 
@@ -41,8 +45,8 @@ Your searches and results stay on this computer only, in the folder
 a copy, close the program and copy that folder.
 
 The program reads the listing sites, the public data of the city and of IBGE, and
-the map of OpenStreetMap. The page works on this computer only; its address does not open on
-another one nor on a phone.
+the map of OpenStreetMap. The program works on this computer only, not on another
+one nor on a phone.
 
 ## Update and remove
 
@@ -52,7 +56,7 @@ another one nor on a phone.
 
 ## If something goes wrong
 
-- **The page says that the program is not answering:** open House Hunter again.
+- **The window stays blank or stops answering:** close House Hunter and open it again.
 - **A site stopped bringing homes:** it may have changed or refused the access. Update
   the program, if there is a new version.
 - **The program does not open:** send whoever gave it to you the message of the window

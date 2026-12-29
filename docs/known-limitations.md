@@ -308,7 +308,7 @@ announcements were checked in the browser, by keyboard and with axe-core (no
 violation), not by listening to NVDA, VoiceOver or Orca.
 *Fix:* a session with one of them and a person who uses it.
 
-## Installed program (`src/househunter/desktop.py`, `packaging/`)
+## Installed program (`src/househunter/desktop.py`, `window.py`, `packaging/`)
 
 **L73. The installer has no digital signature.** Windows warns about it, and an
 antivirus may hold it back.
@@ -323,6 +323,11 @@ service account key. In the installed program, the `.xlsx` file is the usual way
 **L76. The Linux file needs a 64-bit Intel or AMD computer and glibc 2.35 or newer**
 (Ubuntu 22.04, Debian 12, Fedora 36 and later ones). It does not run on Alpine, nor on
 ARM.
+
+**L77. The window carries a browser, which is only patched by a new version of the
+program.** It opens just the page of House Hunter and the pictures of the map; other sites
+open in the person's browser. On a Linux that does not let a program isolate its parts,
+such as Ubuntu 24.04, it runs without that isolation.
 
 ## Leindecker (`src/househunter/collectors/leindecker.py`)
 

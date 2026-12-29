@@ -13,9 +13,10 @@ program is in Portuguese.
    came from someone you trust.
 2. Allow it to run: right-click it, open **Properties** and mark that it may be executed as
    a program. In a terminal, it is `chmod +x House-Hunter-x86_64.AppImage`.
-3. Double-click it. A small window appears and, in your browser, the page of the program.
-4. If you like, click **Pôr no menu de aplicativos** (add to the applications menu) to open
-   it from the menu next time.
+3. Double-click it. The program opens in a window of its own, in a few seconds.
+4. To open it from the menu next time, click **Pôr no menu de aplicativos** (add to the
+   applications menu) in the question at the bottom of the window. If you answer no, the
+   option stays in the right-click menu.
 
 ## Use
 
@@ -31,8 +32,13 @@ program is in Portuguese.
 
 On another day, **Buscar nos sites** updates the list and says how many listings are new.
 
-Keep the small window open while you use the program. If you close the page by accident,
-click **Abrir a página** (open the page). To leave, click **Fechar o House Hunter**.
+After a download, a message at the bottom of the window says where the file is, with the
+buttons **Abrir** (open) and **Mostrar a pasta** (show the folder). The listings open in
+your usual browser. Ctrl with + or − makes everything in the window bigger or smaller,
+and Ctrl with 0 goes back to normal.
+
+To leave, close the window. The program asks first if a search is running or if there are
+criteria not saved.
 
 ## Your data
 
@@ -41,8 +47,8 @@ Your searches and results stay on this computer only, in the folder
 copy, close the program and copy that folder.
 
 The program reads the listing sites, the public data of the city and of IBGE, and the map
-of OpenStreetMap. The page works on this computer only; its address does not open on
-another one nor on a phone.
+of OpenStreetMap. The program works on this computer only, not on another one nor on a
+phone.
 
 ## Update and remove
 
@@ -57,7 +63,7 @@ another one nor on a phone.
 
 - **Nothing happens when opening:** check step 2. If the message in a terminal mentions
   FUSE, open it with `APPIMAGE_EXTRACT_AND_RUN=1 ./House-Hunter-x86_64.AppImage`.
-- **The page says that the program is not answering:** open House Hunter again.
+- **The window stays blank or stops answering:** close House Hunter and open it again.
 - **A site stopped bringing homes:** it may have changed or refused the access. Update
   the program, if there is a new version.
 - **The program does not open:** send whoever gave it to you the message of the window
@@ -68,5 +74,6 @@ another one nor on a phone.
 
 The file is made by GitHub Actions (`.github/workflows/linux.yml`) from the code of this
 repository, so it carries nobody's searches. The same routine opens its window on Ubuntu,
-Debian, Fedora, openSUSE and Arch. It is kept for 30 days in **Actions → linux →
+Debian, Fedora, openSUSE and Arch. It carries Qt, which is open source (LGPL); its license
+is inside the file. It is kept for 30 days in **Actions → linux →
 House-Hunter-x86_64.AppImage**, inside a `.zip`.

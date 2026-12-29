@@ -15,8 +15,7 @@ nada nem ter conta. Funciona no Windows 10 e 11 de 64 bits.
 
 ## Usar
 
-Abra **House Hunter** pelo menu Iniciar. Aparecem uma janela pequena e, no seu
-navegador, a página do programa.
+Abra **House Hunter** pelo menu Iniciar. O programa abre na própria janela.
 
 1. Escolha **Aluguel** ou **Compra** e a cidade, e clique em **Continuar**. Porto Alegre
    já vem pronta. Para outra, escolha **Outra cidade**, escreva o nome e a sigla do estado
@@ -29,8 +28,12 @@ navegador, a página do programa.
 
 Em outro dia, **Buscar nos sites** atualiza a lista e diz quantos anúncios são novos.
 
-Deixe a janela pequena aberta enquanto usa o programa. Se fechar a página sem querer,
-clique em **Abrir a página**. Para sair, clique em **Fechar o House Hunter**.
+Ao baixar, um aviso embaixo da janela diz onde o arquivo ficou, com os botões **Abrir** e
+**Mostrar a pasta**. Os anúncios abrem no seu navegador de costume. Ctrl com + ou − aumenta ou
+diminui tudo na janela, e Ctrl com 0 volta ao normal.
+
+Para sair, feche a janela. O programa pergunta antes se houver uma busca em andamento ou
+critérios não salvos.
 
 ## Seus dados
 
@@ -39,8 +42,7 @@ As suas buscas e os resultados ficam só neste computador, na pasta
 feche o programa e copie essa pasta.
 
 O programa acessa os sites de imóveis, os dados públicos da cidade e do IBGE e o mapa do
-OpenStreetMap. A página funciona só neste computador; o endereço dela não abre em
-outro nem no celular.
+OpenStreetMap. O programa funciona só neste computador, não em outro nem no celular.
 
 ## Atualizar e remover
 
@@ -50,7 +52,7 @@ outro nem no celular.
 
 ## Se algo der errado
 
-- **A página diz que o programa não está respondendo:** abra o House Hunter de novo.
+- **A janela fica em branco ou para de responder:** feche o House Hunter e abra de novo.
 - **Um site parou de trazer imóveis:** ele pode ter mudado ou recusado o acesso.
   Atualize o programa, se houver versão nova.
 - **O programa não abre:** envie a quem lhe passou o programa a mensagem da janela e, se

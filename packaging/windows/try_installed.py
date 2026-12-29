@@ -1,6 +1,7 @@
 """Installs dist/House-Hunter-Setup.exe on this Windows and uses it as a person would:
-opens it, opens it twice, closes it, updates it and removes it. For a disposable
-computer (the build): it removes the program at the end."""
+opens it, saves a file, opens it twice, closes it, updates it and removes it. For a
+disposable computer (the build): it removes the program at the end. Needs pillow and
+websocket-client."""
 
 import http.client
 import json
@@ -9,6 +10,9 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parents[1]))
+import page  # noqa: E402
 
 LOCAL = Path(os.environ["LOCALAPPDATA"])
 PROGRAM = LOCAL / "Programs" / "House Hunter"
@@ -56,6 +60,16 @@ def picture(name):
     ImageGrab.grab().save(SHOTS / f"{name}.png")
 
 
+def check():
+    report = Path("dist/check.json").absolute()
+    report.unlink(missing_ok=True)
+    code = subprocess.run([WINDOW, "--check", report], timeout=180).returncode
+    found = report.read_text(encoding="utf-8")
+    print(found)
+    if code or json.loads(found)["regions"] != ["porto_alegre.yaml"]:
+        sys.exit("FAIL  the program's own check")
+
+
 if PERSON.exists():
     sys.exit(f"{PERSON} exists: this script is for a disposable computer")
 install()
@@ -64,17 +78,13 @@ extra = [p for p in PROGRAM.rglob("*.yaml") if p.parts[-2:] != ("regions", "port
 if extra or list(PROGRAM.rglob("*.sqlite")) or list(PROGRAM.rglob("*.xlsx")):
     sys.exit(f"FAIL  the program carries data: {extra}")
 
-report = Path("dist/check.json").absolute()
-code = subprocess.run([WINDOW, "--check", report], timeout=180).returncode
-print(report.read_text(encoding="utf-8"))
-if code:
-    sys.exit("FAIL  the program's own check")
+check()
 
-first = subprocess.Popen([WINDOW])
+first = subprocess.Popen([WINDOW], env=os.environ | page.OPEN)
 until("the page answers", answers)
-time.sleep(12)  # the browser of a new computer takes its time
-picture("page")
-subprocess.run(["taskkill", "/F", "/IM", "msedge.exe"], capture_output=True)
+until("the page is drawn in the window", lambda: page.run(page.DRAWN))
+page.run(page.FILE)
+until("a file is saved", (Path.home() / "Downloads/house-hunter-test.xlsx").exists)
 time.sleep(2)
 picture("window")
 if first.poll() is not None:
@@ -96,8 +106,7 @@ if first.returncode or answers():
     sys.exit(f"FAIL  closing it: {first.returncode}")
 
 install()
-if json.loads(report.read_text(encoding="utf-8"))["regions"] != ["porto_alegre.yaml"]:
-    sys.exit("FAIL  regions")
+check()  # the updated one
 subprocess.run([PROGRAM / "unins000.exe", "/VERYSILENT", "/SUPPRESSMSGBOXES"], check=True)
 until("removed", lambda: not WINDOW.exists())
 if not search.is_file():

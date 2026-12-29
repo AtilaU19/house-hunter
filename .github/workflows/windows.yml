@@ -31,7 +31,12 @@ jobs:
         with:
           python-version: "3.13"
       - name: Install
-        run: python -m pip install ".[sheets]" -r packaging/requirements.txt
+        run: python -m pip install ".[sheets,dev]" -r packaging/requirements.txt
+      - name: Try the window
+        run: |
+          python -c "import PySide6.QtWebEngineWidgets"
+          if ($LASTEXITCODE) { exit 1 }
+          pytest -q tests/test_window.py
       - name: Pack
         run: |
           pyinstaller --noconfirm packaging/house-hunter.spec
@@ -47,13 +52,7 @@ jobs:
           Get-FileHash dist\House-Hunter-Setup.exe | Format-List
           "{0:N1} MB" -f ((Get-Item dist\House-Hunter-Setup.exe).Length / 1MB)
       - name: Install it, use it and remove it
-        run: |
-          # The welcome screens of the browser would cover the page in the pictures.
-          $edge = "HKLM:\SOFTWARE\Policies\Microsoft\Edge"
-          New-Item $edge -Force | Out-Null
-          Set-ItemProperty $edge HideFirstRunExperience 1 -Type DWord
-          Set-ItemProperty $edge TranslateEnabled 0 -Type DWord
-          python packaging/windows/try_installed.py
+        run: python packaging/windows/try_installed.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:

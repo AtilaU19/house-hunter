@@ -1,9 +1,9 @@
-"""House Hunter as an installed program: a small window, no terminal.
+"""House Hunter as an installed program: a window of its own, with no terminal and no
+browser to open.
 
-The window says that the program is open, opens the page and closes everything. The
-page, the runs and the files are the ones of `house-hunter app`; what changes is where
-they live: a folder of the person's own, apart from the program, which an update or an
-uninstall does not touch.
+The window (window.py) shows the page and closes everything. The page, the runs and the
+files are the ones of `house-hunter app`; what changes is where they live: a folder of
+the person's own, apart from the program, which an update or an uninstall does not touch.
 """
 
 from __future__ import annotations
@@ -18,7 +18,6 @@ import tempfile
 import threading
 import time
 import traceback
-import webbrowser
 from collections.abc import Callable
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -38,35 +37,59 @@ LOG_BYTES = 1_000_000
 MUTEX = "HouseHunterIsOpen"  # the installer asks the person to close the program first
 TEXT = {
     "pt-BR": {
-        "open": "O House Hunter está aberto.",
-        "where": "Ele aparece no seu navegador.",
-        "idle": "Nenhuma busca em andamento.",
-        "running": "Busca em andamento. Deixe esta janela aberta;\n"
-        "a página do navegador pode ser fechada.",
-        "show": "Abrir a página",
-        "close": "Fechar o House Hunter",
         "sure": "Há uma busca em andamento. Parar a busca e fechar?",
-        "failed": "O House Hunter não conseguiu abrir.",
-        "details": "Detalhes em",
+        "stop": "Parar e fechar",
+        "stay": "Continuar no programa",
+        "unsaved": "Você mudou critérios e não salvou. Fechar sem salvar?",
+        "discard": "Fechar sem salvar",
+        "yes": "Sim",
+        "no": "Não",
+        "saved": "{name} foi salvo em {folder}",
+        "not_saved": "Não foi possível salvar o arquivo",
+        "open_file": "Abrir",
+        "open_folder": "Mostrar a pasta",
+        "dismiss": "Fechar aviso",
+        "cut": "Recortar",
+        "copy": "Copiar",
+        "paste": "Colar",
+        "open_link": "Abrir no navegador",
+        "copy_link": "Copiar o endereço",
+        "menu_question": "Quer abrir o House Hunter pelo menu de aplicativos da próxima vez?",
         "menu": "Pôr no menu de aplicativos",
+        "not_now": "Não perguntar mais",
         "in_menu": "Pronto: o House Hunter está no menu.",
         "no_menu": "Não foi possível pôr no menu:",
+        "broke": "A página parou de funcionar. Feche o House Hunter e abra de novo.",
+        "failed": "O House Hunter não conseguiu abrir.",
+        "details": "Detalhes em",
         "silent": "O House Hunter já está aberto, mas não responde. Feche-o e abra de novo.",
     },
     "en": {
-        "open": "House Hunter is open.",
-        "where": "It shows in your browser.",
-        "idle": "No search is running.",
-        "running": "A search is running. Keep this window open;\n"
-        "the page of the browser can be closed.",
-        "show": "Open the page",
-        "close": "Close House Hunter",
         "sure": "A search is running. Stop it and close?",
-        "failed": "House Hunter could not open.",
-        "details": "Details in",
+        "stop": "Stop and close",
+        "stay": "Stay in the program",
+        "unsaved": "You changed criteria and did not save them. Close without saving?",
+        "discard": "Close without saving",
+        "yes": "Yes",
+        "no": "No",
+        "saved": "{name} was saved in {folder}",
+        "not_saved": "Could not save the file",
+        "open_file": "Open",
+        "open_folder": "Show the folder",
+        "dismiss": "Close message",
+        "cut": "Cut",
+        "copy": "Copy",
+        "paste": "Paste",
+        "open_link": "Open in the browser",
+        "copy_link": "Copy the address",
+        "menu_question": "Open House Hunter from the applications menu next time?",
         "menu": "Add to the applications menu",
+        "not_now": "Do not ask again",
         "in_menu": "Done: House Hunter is in the menu.",
         "no_menu": "Could not add it to the menu:",
+        "broke": "The page stopped working. Close House Hunter and open it again.",
+        "failed": "House Hunter could not open.",
+        "details": "Details in",
         "silent": "House Hunter is already open but does not answer. Close it and open it again.",
     },
 }
@@ -197,19 +220,18 @@ def first_or_shown(folder: Path, wait: float = WAIT_SECONDS) -> Turn | None:
 class Program:
     """The page being served, without any window: what the window opens and closes."""
 
-    def __init__(self, folder: Path, *, language: str = "pt-BR", show: Callable[[str], Any]):
+    def __init__(self, folder: Path, *, language: str = "pt-BR"):
         # The search files name their data folders relative to the one the program runs in.
         os.chdir(folder)
         self.app = App(Path("config"), language=language)
         self.server: ThreadingHTTPServer = _server(self.app, None)
         port = self.server.server_address[1]
-        self._address, self._show = self.app.address(port), show
-        self.app.open_mark, self.app.on_open = mark(folder), self.show
+        self.address = self.app.address(port)
+        # Called from another thread when the program is opened again.
+        self.show: Callable[[], None] = lambda: None
+        self.app.open_mark, self.app.on_open = mark(folder), lambda: self.show()
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         (folder / PORT_FILE).write_text(str(port), encoding="ascii")
-
-    def show(self) -> None:
-        threading.Thread(target=self._show, args=(self._address,), daemon=True).start()
 
     @property
     def busy(self) -> bool:
@@ -224,108 +246,45 @@ class Program:
 # --- the window ------------------------------------------------------------------------
 
 
-def _sharp() -> None:
-    """Windows draws the window itself blurred on dense screens unless told not to."""
-    if os.name == "nt":
-        import ctypes
-
-        try:
-            ctypes.windll.shcore.SetProcessDpiAwareness(1)
-        except (AttributeError, OSError):
-            pass
-
-
 def _packed(name: str) -> Path:
     """A file that comes with the installed program."""
     return Path(getattr(sys, "_MEIPASS", Path(__file__).parents[2] / "packaging")) / name
 
 
-def _look(root: Any) -> str:
-    """The style of the window; returns the family of its letters. Windows has a good one
-    of its own; elsewhere the colors are the ones of the page (templates/app.css)."""
-    from tkinter import font, ttk
+def _sandbox_works() -> bool:
+    """Whether this Linux lets a program isolate a part of itself, as browsers do with
+    the pages. Some only allow it to the programs they know, and the browser would not
+    start. Tried in a process of its own, because it cannot be undone."""
+    import ctypes
 
-    if os.name == "nt":
-        root.iconbitmap(default=str(_packed("house-hunter.ico")))
-        return "Segoe UI"
-    style = ttk.Style(root)
-    style.theme_use("clam")
-    root.configure(background="#ffffff")
-    style.configure(".", background="#ffffff", foreground="#16231d")
-    style.configure("TButton", background="#ffffff", bordercolor="#728579", padding=(14, 7),
-                    lightcolor="#ffffff", darkcolor="#ffffff", focuscolor="#16231d")  # fmt: skip
-    style.map(
-        "TButton",
-        background=[("active", "#f4f7f5"), ("disabled", "#ffffff")],
-        foreground=[("disabled", "#4f5f57")],
-    )
-    style.configure("Main.TButton", background="#0f6b4c", foreground="#ffffff",
-                    bordercolor="#0f6b4c", lightcolor="#0f6b4c", darkcolor="#0f6b4c",
-                    focuscolor="#ffffff")  # fmt: skip
-    style.map("Main.TButton", background=[("active", "#0a5039")])
-    return font.nametofont("TkDefaultFont").actual("family")
+    new_user, new_network = 0x10000000, 0x40000000
+    libc = ctypes.CDLL(None)
+    child = os.fork()
+    if child == 0:
+        try:
+            # Apart: a system may allow the first and give it no power for the second.
+            os._exit(0 if libc.unshare(new_user) == 0 == libc.unshare(new_network) else 1)
+        finally:
+            os._exit(1)
+    return os.waitpid(child, 0)[1] == 0
 
 
-def show_window(program: Program, text: dict[str, str], *, only_for: int | None = None) -> None:
-    """Opens the page too, once there is a window to close it with. Returns when the
-    person closes it, or after ``only_for`` milliseconds."""
-    import tkinter as tk
-    from tkinter import messagebox, ttk
+def _isolate() -> None:
+    """To be called before there are other threads."""
+    if sys.platform == "linux" and not _sandbox_works():
+        # The page is the program's own and only takes pictures of the map from outside.
+        os.environ["QTWEBENGINE_DISABLE_SANDBOX"] = "1"
 
-    root = tk.Tk(className=menu.WINDOW_CLASS)
-    root.title(NAME)
-    root.resizable(False, False)
-    family = _look(root)
-    icon = tk.PhotoImage(file=str(_packed("house-hunter.png")))
-    if os.name != "nt":
-        root.iconphoto(True, icon)
-    box = ttk.Frame(root, padding=24)
-    box.grid()
-    ttk.Label(box, text=text["open"], font=(family, 13, "bold")).grid(sticky="w")
-    ttk.Label(box, text=text["where"], font=(family, 10)).grid(sticky="w", pady=(4, 12))
-    status = ttk.Label(box, text=text["idle"], font=(family, 10))
-    status.grid(sticky="w", pady=(0, 16))
-    main_style = "TButton" if os.name == "nt" else "Main.TButton"
-    show = ttk.Button(
-        box, text=text["show"], command=program.show, default="active", style=main_style
-    )
-    show.grid(sticky="ew", ipady=4)
 
-    def leave() -> None:
-        if not program.busy or messagebox.askyesno(NAME, text["sure"], parent=root):
-            root.destroy()
+def show_window(program: Program, text: dict[str, str]) -> None:
+    from househunter import window  # Qt: only the installed program has it
 
-    ttk.Button(box, text=text["close"], command=leave).grid(sticky="ew", ipady=4, pady=(8, 0))
-    file = menu.appimage()
-    if file is not None and not menu.in_menu():
-
-        def add_to_menu() -> None:
-            try:
-                menu.add(file, _packed("house-hunter.png"))
-            except OSError as exc:
-                messagebox.showerror(NAME, f"{text['no_menu']}\n\n{exc}", parent=root)
-            else:
-                button.configure(text=text["in_menu"], state="disabled")
-
-        button = ttk.Button(box, text=text["menu"], command=add_to_menu)
-        button.grid(sticky="ew", ipady=4, pady=(8, 0))
-    root.protocol("WM_DELETE_WINDOW", leave)
-    root.bind("<Return>", lambda _: program.show())
-    show.focus_set()
-
-    def watch() -> None:
-        status.configure(text=text["running" if program.busy else "idle"])
-        root.after(1000, watch)
-
-    watch()
-    if only_for is not None:
-        root.after(only_for, root.destroy)
-    program.show()
-    root.mainloop()
+    window.show(program, text, _packed("house-hunter.png"))
 
 
 def _free_environment() -> None:
-    """The browser must not load the libraries packed for this program."""
+    """What the person opens from here, such as a listing in their browser, must not load
+    the libraries packed for this program."""
     if getattr(sys, "frozen", False) and os.name != "nt":
         before = os.environ.pop("LD_LIBRARY_PATH_ORIG", None)
         os.environ.pop("LD_LIBRARY_PATH", None)
@@ -357,13 +316,9 @@ def _log(path: Path) -> TextIO:
 
 def tell(message: str) -> None:
     try:
-        import tkinter as tk
-        from tkinter import messagebox
+        from househunter import window
 
-        root = tk.Tk()
-        root.withdraw()
-        messagebox.showerror(NAME, message, parent=root)
-        root.destroy()
+        window.tell(message)
     except Exception:  # noqa: BLE001 - no window to tell it in: the log has it
         print(message, file=sys.stderr)
 
@@ -376,12 +331,12 @@ def check(report: Path) -> int:
     packaged program can get wrong. Used on the installed program by the build."""
     results: dict[str, Any] = {}
     here = Path.cwd()
+    _isolate()
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as name:
         try:
             folder = Path(name) / "Vizinhança"
             prepare(folder, shipped_regions())
-            opened: list[str] = []
-            program = Program(folder, show=opened.append)
+            program = Program(folder)
             try:
                 results["regions"] = sorted(p.name for p in Path("config/regions").glob("*.yaml"))
                 for path in ("/", "/app.js", "/app.css", "/leaflet.js"):
@@ -393,9 +348,12 @@ def check(report: Path) -> int:
                 job.wait(60)
                 results["job"] = {"code": job.code, "lines": list(job.lines)}
                 results["window"] = "not tried: no screen"
-                if os.name == "nt" or os.environ.get("DISPLAY"):
-                    show_window(program, TEXT["pt-BR"], only_for=1500)
-                    results["window"] = "ok"
+                if os.name == "nt" or os.environ.keys() & {"DISPLAY", "WAYLAND_DISPLAY"}:
+                    from househunter import window
+
+                    icon = _packed("house-hunter.png")
+                    results["window"] = window.drawn(program, TEXT["pt-BR"], icon)
+                results["sandbox"] = "QTWEBENGINE_DISABLE_SANDBOX" not in os.environ
                 results["certificates"] = len(ssl.create_default_context().get_ca_certs())
             finally:
                 program.close()
@@ -410,6 +368,7 @@ def check(report: Path) -> int:
         and results["regions"]
         and all(results[k] == 200 for k in ("/", "/app.js", "/app.css", "/leaflet.js", "state"))
         and results["open_again"]
+        and results["window"]
         and results["job"]["code"] == 1
         and "não há.yaml" in said
         and results["certificates"] > 0
@@ -433,8 +392,8 @@ def main(argv: list[str] | None = None) -> int:
     folder = person_folder().absolute()
     program = turn = None
     try:
-        _sharp()
         _free_environment()
+        _isolate()
         folder.mkdir(parents=True, exist_ok=True)
         turn = first_or_shown(folder)
         if turn is None:
@@ -448,7 +407,7 @@ def main(argv: list[str] | None = None) -> int:
                 menu.follow(file, _packed("house-hunter.png"))
             except (OSError, ValueError) as exc:  # the menu is not worth a program that fails
                 print(f"menu entry: {exc}", file=sys.stderr)
-        program = Program(folder, show=webbrowser.open)
+        program = Program(folder)
         show_window(program, text)
     except TimeoutError:
         tell(text["silent"])

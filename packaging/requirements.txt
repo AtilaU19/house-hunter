@@ -1,4 +1,8 @@
-# What the programs of Windows and Linux are made with. pillow only takes the pictures of the check.
+# What the programs of Windows and Linux are made with. pillow and
+# websocket-client only use the program, to check it.
 pyinstaller==6.22.3
+PySide6-Addons==6.12.1
+PySide6-WebEngine==6.12.1.140
 certifi==2026.11.20
 pillow>=11
+websocket-client>=1.8
