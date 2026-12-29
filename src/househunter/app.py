@@ -18,7 +18,6 @@ import json
 import os
 import re
 import secrets
-import signal
 import sqlite3
 import subprocess
 import sys
@@ -41,6 +40,7 @@ from househunter.appdata import city_name, region_view, results_view
 from househunter.config import MODES, Config, ConfigError, Region, load_config, load_region
 from househunter.http import PROGRESS_ENV, FetchError, PoliteClient
 from househunter.layers import LayerError
+from househunter.lifeline import LIFELINE_ENV
 from househunter.mapcode import menu_name, render
 from househunter.places import ensure, flood_file, neighborhoods_name, read_neighborhoods
 from househunter.searchform import (
@@ -60,6 +60,7 @@ from househunter.state import StateError
 DEFAULT_PORT = 8765
 HOST = "127.0.0.1"
 KEY_HEADER = "X-House-Hunter"
+OPEN_HEADER = "X-House-Hunter-Open"
 MAX_BODY = 1_000_000
 LAYERS = Path("data/layers")
 LOG_LINES = 400
@@ -111,6 +112,14 @@ def template(name: str) -> bytes:
     return (resources.files("househunter") / "templates" / name).read_bytes()
 
 
+def own_command() -> list[str]:
+    """This same program, to run one command in another process."""
+    if getattr(sys, "frozen", False):  # installed: there is no Python to call
+        name = "house-hunter.exe" if os.name == "nt" else "house-hunter"
+        return [str(Path(sys.executable).with_name(name))]
+    return [sys.executable, "-m", "househunter"]
+
+
 # --- the run in progress ---------------------------------------------------------------
 
 
@@ -128,13 +137,21 @@ class Job:
         self.stopping = False
         self._process = subprocess.Popen(
             command,
-            stdin=subprocess.DEVNULL,
+            stdin=subprocess.PIPE,  # its lifeline: see househunter.lifeline
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
             encoding="utf-8",
             errors="replace",
-            env={**os.environ, PROGRESS_ENV: "1", "PYTHONUNBUFFERED": "1", "PYTHONUTF8": "1"},
+            env={
+                **os.environ,
+                PROGRESS_ENV: "1",
+                LIFELINE_ENV: "1",
+                "PYTHONUNBUFFERED": "1",
+                "PYTHONUTF8": "1",
+            },
+            # Installed on Windows, a command would open a black window of its own.
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         self._reader = threading.Thread(target=self._follow, daemon=True)
         self._reader.start()
@@ -155,6 +172,7 @@ class Job:
                 elif line and not self.stopping:  # not the traceback of an interruption
                     self.lines.append(line)
         self.code = self._process.wait()
+        self._let_go()
         self.finished = time.time()
 
     @property
@@ -167,10 +185,7 @@ class Job:
         if not self.running:
             return
         self.stopping = True
-        if os.name == "nt":
-            self._process.terminate()
-        else:
-            self._process.send_signal(signal.SIGINT)
+        self._let_go()
 
         def insist() -> None:
             try:
@@ -179,6 +194,13 @@ class Job:
                 self._process.kill()
 
         threading.Thread(target=insist, daemon=True).start()
+
+    def _let_go(self) -> None:
+        assert self._process.stdin is not None
+        try:
+            self._process.stdin.close()
+        except OSError:
+            pass  # it ended meanwhile
 
     def wait(self, timeout: float) -> None:
         self._reader.join(timeout)
@@ -223,6 +245,9 @@ class App:
         self.key = key or secrets.token_urlsafe(24)
         self.hosts: set[str] = set()
         self.job: Job | None = None
+        # The installed program, opened twice, asks the first one to show its page.
+        self.open_mark = ""
+        self.on_open: Callable[[], None] | None = None
         self._start = start
         self._lock = threading.Lock()
         self._shapes: dict[tuple[str, str, float], bytes] = {}
@@ -257,6 +282,15 @@ class App:
             if method == "GET" and url.path == "/":
                 # The page itself has nothing private: it asks for the data with the key.
                 return Reply(200, template("app.html"), "text/html; charset=utf-8")
+            if method == "POST" and url.path == "/open" and self.on_open is not None:
+                # Without the key, which only this process knows. The header keeps other
+                # sites out: a browser does not send it to another origin unasked.
+                if not hmac.compare_digest(
+                    headers.get(OPEN_HEADER, "").encode(), self.open_mark.encode()
+                ):
+                    raise Refused(403, "err_key")
+                self.on_open()
+                return Reply(204, b"")
             if not hmac.compare_digest(headers.get(KEY_HEADER, "").encode(), self.key.encode()):
                 raise Refused(403, "err_key")
             parts = [p for p in url.path.split("/") if p]
@@ -485,7 +519,7 @@ class App:
 
     def _run(self, sent: dict[str, Any]) -> dict[str, Any]:
         """Start a run: one at a time, so a site is never asked by two at once."""
-        base = [sys.executable, "-m", "househunter", "-c"]
+        base = [*own_command(), "-c"]
         kind, search = sent.get("kind"), None
         if kind in ("search", "update"):
             search = sent.get("search")
@@ -541,15 +575,20 @@ class _Handler(BaseHTTPRequestHandler):
         """Nothing: the address of a request holds the key."""
 
 
+class _Server(ThreadingHTTPServer):
+    # On Windows this option means something else: two programs at the same port.
+    allow_reuse_address = os.name != "nt"
+    daemon_threads = True
+
+
 def _server(app: App, port: int | None) -> ThreadingHTTPServer:
     handler = type("Handler", (_Handler,), {"app": app})
     try:
-        server = ThreadingHTTPServer((HOST, DEFAULT_PORT if port is None else port), handler)
+        server = _Server((HOST, DEFAULT_PORT if port is None else port), handler)
     except OSError:
         if port is not None:
             raise
-        server = ThreadingHTTPServer((HOST, 0), handler)  # any free one
-    server.daemon_threads = True
+        server = _Server((HOST, 0), handler)  # any free one
     app.listen_as(server.server_address[1])
     return server
 

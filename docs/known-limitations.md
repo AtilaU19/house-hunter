@@ -308,6 +308,18 @@ announcements were checked in the browser, by keyboard and with axe-core (no
 violation), not by listening to NVDA, VoiceOver or Orca.
 *Fix:* a session with one of them and a person who uses it.
 
+## Installed program (`src/househunter/desktop.py`, `packaging/windows/`)
+
+**L73. The installer has no digital signature.** Windows warns about it, and an
+antivirus may hold it back.
+*Fix:* a paid certificate.
+
+**L74. It does not update itself nor say that there is a new version.** A site that
+changes stops being read until the person installs a newer file.
+
+**L75. The Google Sheet still needs an environment variable** with the path of the
+service account key. In the installed program, the `.xlsx` file is the usual way.
+
 ## Leindecker (`src/househunter/collectors/leindecker.py`)
 
 **L47. Leindecker listings have no coordinates.** Neither the search cards nor

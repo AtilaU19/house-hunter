@@ -1535,8 +1535,8 @@ document.addEventListener('keydown', (e) => {
     // The texts come with the state: without it, both languages.
     const refused = error.status === 403;
     $('main').replaceChildren(el('div', { class: 'blank' }, el('p', null, refused
-      ? 'Abra pelo endereço completo que apareceu no terminal. / Open it by the full address shown in the terminal.'
-      : 'O programa não está respondendo. / The program is not answering.')));
+      ? 'Este endereço não vale mais. Abra a página de novo pela janela do House Hunter ou pelo endereço que apareceu no terminal. / This address is no longer valid. Open the page again from the House Hunter window or by the address shown in the terminal.'
+      : 'O programa não está respondendo. O House Hunter ainda está aberto? / The program is not answering. Is House Hunter still open?')));
     return;
   }
   let last = null;

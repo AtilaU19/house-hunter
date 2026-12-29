@@ -7,6 +7,7 @@ not built yet are listed with the plan stage that delivers them.
 from __future__ import annotations
 
 import argparse
+import os
 import sqlite3
 import sys
 from pathlib import Path
@@ -20,6 +21,7 @@ from househunter.dedup_step import run_dedup
 from househunter.http import FetchError, PoliteClient
 from househunter.importer import run_import
 from househunter.layers import LayerError
+from househunter.lifeline import LIFELINE_ENV, hold
 from househunter.mapcode import run_map
 from househunter.places import run_flood, run_locate
 from househunter.price_step import run_prices
@@ -172,6 +174,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if os.environ.pop(LIFELINE_ENV, None):
+        hold()
     if args.command in PLANNED_STEPS:
         _, stage = PLANNED_STEPS[args.command]
         print(

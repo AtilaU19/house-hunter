@@ -37,7 +37,10 @@ Todas as etapas seguem estas regras; cada commit é revisado contra elas.
 
 ## Começo rápido
 
-Requer Python 3.10 ou mais novo.
+No Windows, o House Hunter também pode ser instalado como um programa, sem Python e sem
+terminal: veja [House Hunter no Windows](docs/windows.pt-BR.md).
+
+A partir do código, requer Python 3.10 ou mais novo.
 
 ```bash
 python -m venv .venv

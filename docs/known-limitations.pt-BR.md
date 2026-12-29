@@ -326,6 +326,18 @@ anúncios foram conferidos no navegador, pelo teclado e com o axe-core (nenhuma
 violação), não ouvindo o NVDA, o VoiceOver ou o Orca.
 *Correção:* uma sessão com um deles e uma pessoa que o use.
 
+## Programa instalado (`src/househunter/desktop.py`, `packaging/windows/`)
+
+**L73. O instalador não tem assinatura digital.** O Windows avisa disso, e um antivírus
+pode retê-lo.
+*Correção:* um certificado pago.
+
+**L74. Ele não se atualiza nem avisa que há versão nova.** Um site que muda deixa de ser
+lido até a pessoa instalar um arquivo mais novo.
+
+**L75. A planilha do Google ainda precisa de uma variável de ambiente** com o caminho da
+chave da conta de serviço. No programa instalado, o caminho normal é o arquivo `.xlsx`.
+
 ## Leindecker (`src/househunter/collectors/leindecker.py`)
 
 **L47. Os anúncios da Leindecker não têm coordenadas.** Nem os cartões da busca

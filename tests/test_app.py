@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -341,14 +342,59 @@ def test_a_run_is_followed_by_step_and_requests():
     assert failed.view()["status"] == "failed" and failed.view()["lines"] == ["no luck"]
 
 
+LASTS = """
+import time
+from househunter.lifeline import hold
+hold()
+print('up', flush=True)
+time.sleep(60)
+"""
+
+
 def test_a_run_can_be_stopped():
-    job = Job("search", "x", script("import time;print('up', flush=True);time.sleep(60)"))
+    job = Job("search", "x", script(LASTS))
     limit = time.time() + 20
     while not job.lines and time.time() < limit:
         time.sleep(0.02)
+    asked = time.time()
     job.stop()
     job.wait(20)
     assert job.view()["status"] == "stopped" and job.view()["lines"] == ["up"]
+    assert time.time() - asked < 10  # it left by itself, before being killed
+
+
+def test_a_run_does_not_outlive_the_program(tmp_path):
+    left = tmp_path / "left"
+    run = f"""
+import sys, time
+from pathlib import Path
+from househunter.lifeline import hold
+hold()
+print('up', flush=True)
+try:
+    time.sleep(60)
+except KeyboardInterrupt:
+    Path({str(left)!r}).write_text('interrupted')
+"""
+    program = f"""
+import sys, time
+from househunter.app import Job
+job = Job('search', 'x', [sys.executable, '-c', {run!r}])
+while not job.lines:
+    time.sleep(0.02)
+print('up', flush=True)
+time.sleep(60)
+"""
+    source = str(Path(cli.__file__).parents[1])
+    with subprocess.Popen(
+        script(program), stdout=subprocess.PIPE, env={**os.environ, "PYTHONPATH": source}
+    ) as opened:
+        assert opened.stdout.readline().strip() == b"up"
+        opened.kill()
+    limit = time.time() + 20
+    while not (left.exists() and left.read_text()) and time.time() < limit:
+        time.sleep(0.05)
+    assert left.read_text() == "interrupted"
 
 
 def test_the_command_needs_the_house_hunter_folder(tmp_path, monkeypatch, capsys):
