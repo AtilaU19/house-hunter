@@ -567,7 +567,7 @@ def run_app(
     server = _server(app, port)
     address = app.address(server.server_address[1])
     pt = language == "pt-BR"
-    report(f"{'Caçador de Casas aberto em' if pt else 'House Hunter is open at'} {address}")
+    report(f"{'House Hunter aberto em' if pt else 'House Hunter is open at'} {address}")
     report("Ctrl+C para fechar." if pt else "Ctrl+C to close it.")
     if open_browser:
         threading.Thread(target=webbrowser.open, args=(address,), daemon=True).start()
