@@ -256,7 +256,7 @@ limite a 3× o limite ou, por linha direta, de 15 a 45 minutos.
 
 ## Planilha (`src/househunter/sheet.py`, `xlsx.py`, `table.py`)
 
-**L39. O arquivo `.xlsx` guarda só valores.** O Caçador de Casas se recusa a
+**L39. O arquivo `.xlsx` guarda só valores.** O House Hunter se recusa a
 regravar um arquivo com fórmulas, células mescladas, validação, formatação
 condicional, gráficos ou comentários (ele os perderia), então essas anotações
 devem ficar na planilha do Google ou em outro arquivo. A formatação das células
@@ -264,8 +264,8 @@ devem ficar na planilha do Google ou em outro arquivo. A formatação das célul
 versão anterior fica guardada como `<nome>.<data-hora>.xlsx`; apague as antigas
 à mão.
 
-**L41. Edições nas colunas do Caçador de Casas durante uma rodada são
-substituídas.** A aba é lida e depois as colunas do Caçador de Casas são
+**L41. Edições nas colunas do House Hunter durante uma rodada são
+substituídas.** A aba é lida e depois as colunas do House Hunter são
 gravadas; uma mudança feita nesse intervalo numa dessas colunas é substituída.
 As suas colunas nunca são gravadas.
 
@@ -277,15 +277,15 @@ um erro de digitação) deixa de casar com o imóvel: a linha e as anotações
 ficam, e o imóvel ganha uma linha nova. Se isso acontecer, copie as anotações à
 mão.
 
-**L43. Uma coluna do Caçador de Casas renomeada passa a ser sua.** O Caçador de
-Casas acrescenta a coluna dele de novo no fim e passa a gravar lá; a cópia
+**L43. Uma coluna do House Hunter renomeada passa a ser sua.** O House
+Hunter acrescenta a coluna dele de novo no fim e passa a gravar lá; a cópia
 renomeada fica com os valores antigos. A troca de `output.language` é tratada
 (as colunas são renomeadas).
 
 ## Mapa (`src/househunter/mapcode.py`, `templates/`)
 
 **L45. O mapa é instalado à mão.** O código é colado no projeto Apps Script da
-planilha e autorizado pela pessoa dona dela; o Caçador de Casas não o publica.
+planilha e autorizado pela pessoa dona dela; o House Hunter não o publica.
 Gere e cole de novo depois de mudar a aba, o idioma ou os locais.
 
 **L46. O mapa precisa de internet.** A página carrega o Leaflet do unpkg e o

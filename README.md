@@ -1,7 +1,5 @@
 # House Hunter
 
-*Caçador de Casas in Portuguese.*
-
 [Português](README.pt-BR.md)
 
 Find real estate listings for rent or purchase, remove duplicates across sites,

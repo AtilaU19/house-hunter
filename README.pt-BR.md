@@ -1,6 +1,4 @@
-# Caçador de Casas
-
-*House Hunter, em inglês.*
+# House Hunter
 
 [English](README.md)
 
@@ -25,12 +23,12 @@ Todas as etapas seguem estas regras; cada commit é revisado contra elas.
 - **Coleta educada.** Uma requisição por vez em cada site, com pausa entre elas
   (mínimo de 2 segundos), cache, respeito ao `robots.txt` e identificação
   honesta. A coleta para no primeiro bloqueio (HTTP 403/429, CAPTCHA ou página
-  de verificação). O Caçador de Casas nunca contorna bloqueios, e sites que recusam
+  de verificação). O House Hunter nunca contorna bloqueios, e sites que recusam
   acesso automatizado não são suportados.
 - **Seus critérios são seus.** Orçamento, bairros, locais e pesos do score ficam
   num arquivo de configuração fora do controle de versão.
 - **Suas anotações ficam intactas.** A atualização da planilha mexe só nas
-  colunas do Caçador de Casas. Colunas como *Status* e *Notas da visita* nunca são
+  colunas do House Hunter. Colunas como *Status* e *Notas da visita* nunca são
   sobrescritas.
 - **Cada etapa roda sozinha.** Coleta, leitura, repetidos, localização, enchente,
   locais, score, planilha e mapa são comandos separados que compartilham um
@@ -44,7 +42,7 @@ Requer Python 3.10 ou mais novo.
 ```bash
 python -m venv .venv
 .venv/bin/pip install -e ".[dev]"
-.venv/bin/house-hunter app    # abre o Caçador de Casas no seu navegador
+.venv/bin/house-hunter app    # abre o House Hunter no seu navegador
 ```
 
 A página pergunta os seus critérios, pesquisa os sites e mostra os imóveis em lista
@@ -101,7 +99,7 @@ estão ativos ou saíram do ar e as últimas rodadas de coleta.
 
 ## A página no navegador
 
-`house-hunter app`, rodado na pasta do Caçador de Casas, abre uma página com duas
+`house-hunter app`, rodado na pasta do House Hunter, abre uma página com duas
 partes:
 
 - **Critérios**: todas as perguntas da busca, de aluguel ou de compra: preço,
@@ -304,8 +302,8 @@ sites levantados, e de quais precisam disto, está em
   como cada site escreve a região nas URLs, em `source_settings`). Porto Alegre
   vem como região de exemplo.
 
-As chaves da configuração estão em inglês, como o código. Uma chave que o Caçador
-de Casas não conhece, ou que é da outra modalidade, dá erro: um filtro escrito
+As chaves da configuração estão em inglês, como o código. Uma chave que o House
+Hunter não conhece, ou que é da outra modalidade, dá erro: um filtro escrito
 errado nunca passa em silêncio.
 
 A busca define a modalidade (`rent` para aluguel ou `buy` para compra), os
@@ -366,25 +364,25 @@ trazidos pela [importação assistida](#importação-assistida).
 
 `house-hunter sheet` grava uma linha por imóvel na aba `output.tab`, com os
 nomes das colunas em `output.language` (`en` ou `pt-BR`). As linhas são
-casadas pela coluna ID. O Caçador de Casas grava só as colunas dele: qualquer
+casadas pela coluna ID. O House Hunter grava só as colunas dele: qualquer
 outra coluna (Status, notas da visita, o que você acrescentar) fica como está,
 presa à sua linha, e um imóvel que sai do ar mantém a linha, marcado como fora
 do ar. Quando se descobre que duas linhas são o mesmo imóvel, uma continua e a
 outra fica com as suas notas, marcada como repetida e apontando para ela. Uma
 aba que já tem dados mas não tem a coluna ID não foi escrita pelo
-Caçador de Casas e é recusada, então uma planilha existente nunca é
+House Hunter e é recusada, então uma planilha existente nunca é
 sobrescrita por engano.
 
 Duas colunas mostram o bairro: "Bairro (oficial)" vem do ponto no mapa e conta
 na nota e nos filtros; "Bairro (anúncio)" é o que o site informa, sem
 conferência, e só é mostrado. Uma coluna sua com o mesmo nome de uma coluna do
-Caçador de Casas é tratada como dele: renomeie-a antes.
+House Hunter é tratada como dele: renomeie-a antes.
 
 O arquivo `.xlsx` (`output.xlsx_path`) é sempre gravado, só com valores. Cada
 versão anterior fica guardada ao lado como `<nome>.<data-hora>.xlsx`, e um
 arquivo com algo que uma regravação só com valores perderia (fórmulas, células
 mescladas, validação, formatação condicional, gráficos, comentários) é recusado
-em vez de achatado. Na planilha do Google, só as células do Caçador de Casas são
+em vez de achatado. Na planilha do Google, só as células do House Hunter são
 gravadas, então as suas células, fórmulas e formatação ali nunca são reenviadas.
 
 Para gravar também numa planilha do Google:

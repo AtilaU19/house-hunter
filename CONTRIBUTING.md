@@ -16,7 +16,7 @@ opening a public issue.
 
 ## Contribuições
 
-O Caçador de Casas (House Hunter) é mantido por uma pessoa e **não aceita pull requests por
+O House Hunter é mantido por uma pessoa e **não aceita pull requests por
 enquanto**. Pull requests podem ser fechados sem revisão.
 
 Issues com relato de erro são bem-vindas, sem garantia de prazo de resposta.

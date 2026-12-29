@@ -60,9 +60,9 @@ TEXT = {
         "shown": "shown",
     },
     "pt-BR": {
-        "menu": "Caçador de Casas",
+        "menu": "House Hunter",
         "open": "Abrir o mapa",
-        "title": "Mapa do Caçador de Casas",
+        "title": "Mapa do House Hunter",
         "noTab": "Aba não encontrada:",
         "noCoordinates": (
             "A aba não tem as colunas Latitude/Longitude: rode house-hunter sheet de novo."
